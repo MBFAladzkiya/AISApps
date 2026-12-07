@@ -1,0 +1,6 @@
+{
+  "name": "SIAKAD Merdeka",
+  "description": "Sistem Informasi Penilaian & Analisis Hasil Belajar Kurikulum Merdeka berbasis multi-user dengan integrasi Google Sheets, Excel (.xlsx), dan cetak laporan PDF F4/A4.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

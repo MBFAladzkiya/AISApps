@@ -1,0 +1,7 @@
+.aistudio
+bun.lock
+firestore.rules.test.ts
+security_spec.md
+*.log
+.env.local
+.env.*.local

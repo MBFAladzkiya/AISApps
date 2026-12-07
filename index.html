@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f1f5f9" />
+    <link rel="icon" type="image/png" href="/assets/aistudio/LOGO_ALADZKIYA_BARU_fbf292e5.png" />
+    <link rel="apple-touch-icon" href="/assets/aistudio/LOGO_ALADZKIYA_BARU_fbf292e5.png" />
+    <title>IAS (Integrated Assessment System) — Sistem Informasi Penilaian & Analisis Kurikulum Merdeka</title>
+    <meta name="description" content="IAS (Integrated Assessment System) — Sistem Informasi Penilaian & Analisis Hasil Belajar Kurikulum Merdeka berbasis multi-user dengan integrasi Google Sheets, Excel (.xlsx), dan cetak laporan PDF F4/A4." />
+    <meta property="og:title" content="IAS (Integrated Assessment System) — Sistem Informasi Penilaian & Analisis Kurikulum Merdeka" />
+    <meta property="og:description" content="IAS (Integrated Assessment System) — Sistem Informasi Penilaian & Analisis Hasil Belajar Kurikulum Merdeka berbasis multi-user dengan integrasi Google Sheets, Excel (.xlsx), dan cetak laporan PDF F4/A4." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('ias_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (stored === 'dark' || (!stored && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+          var storedFontScale = localStorage.getItem('ias_font_scale');
+          if (storedFontScale === 'sm' || storedFontScale === 'md' || storedFontScale === 'lg') {
+            document.documentElement.dataset.fontScale = storedFontScale;
+          } else {
+            document.documentElement.dataset.fontScale = 'md';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-[#F1F5F9] dark:bg-[#0B1120] text-[#0F172A] dark:text-[#F8FAFC] antialiased selection:bg-navy-100 selection:text-navy-900 dark:selection:bg-navy-800 dark:selection:text-white transition-colors duration-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

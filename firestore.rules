@@ -1,0 +1,1028 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'adm.sdmbfaladzkiya@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidScore(val) {
+      return val is number && val >= 0 && val <= 100;
+    }
+
+    function isValidTingkat(val) {
+      return val is number && val >= 1 && val <= 6;
+    }
+
+    function isValidAllowedUids(uids, ownerId) {
+      return uids is list
+        && uids.size() >= 1
+        && uids.size() <= 50
+        && uids[0] is string
+        && ownerId in uids;
+    }
+
+    function canAccessResource(data) {
+      return isBootstrapAdmin()
+        || data.ownerId == request.auth.uid
+        || request.auth.uid in data.allowedUids;
+    }
+
+    function hasRole(roles) {
+      return isBootstrapAdmin()
+        || (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'aktif'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in roles);
+    }
+
+    function isValidKktpMap(m) {
+      return m is map
+        && m.keys().hasAll(['k1', 'k2', 'k3', 'k4', 'k5', 'k6'])
+        && m.keys().hasOnly(['k1', 'k2', 'k3', 'k4', 'k5', 'k6'])
+        && isValidScore(m.k1) && isValidScore(m.k2) && isValidScore(m.k3)
+        && isValidScore(m.k4) && isValidScore(m.k5) && isValidScore(m.k6);
+    }
+
+    function isValidAktifMap(m) {
+      return m is map
+        && m.keys().hasAll(['k1', 'k2', 'k3', 'k4', 'k5', 'k6'])
+        && m.keys().hasOnly(['k1', 'k2', 'k3', 'k4', 'k5', 'k6'])
+        && m.k1 is bool && m.k2 is bool && m.k3 is bool
+        && m.k4 is bool && m.k5 is bool && m.k6 is bool;
+    }
+
+    function isValidOptionalGuruMapel(data) {
+      return (!('guruMapelNama' in data) || isValidString(data.guruMapelNama, 0, 120))
+        && (!('guruMapelNbm' in data) || isValidString(data.guruMapelNbm, 0, 40));
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'nbm', 'jabatan', 'role', 'status', 'assignedRombelIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'nbm', 'jabatan', 'role', 'status', 'assignedRombelIds', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 160)
+        && isValidString(data.displayName, 1, 120)
+        && isValidString(data.nbm, 0, 40)
+        && isValidString(data.jabatan, 0, 80)
+        && data.role in ['admin', 'kepsek', 'kurikulum', 'wali_kelas', 'guru']
+        && data.status in ['aktif', 'nonaktif']
+        && data.assignedRombelIds is list
+        && data.assignedRombelIds.size() <= 20
+        && (data.assignedRombelIds.size() == 0 || data.assignedRombelIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolProfile(data) {
+      return data.keys().hasAll([
+          'namaSekolah', 'npsn', 'nss', 'alamatLengkap', 'kelurahan', 'kecamatan',
+          'kabupatenKota', 'provinsi', 'kodePos', 'telepon', 'emailSekolah', 'website',
+          'kepalaSekolah', 'nbmKepalaSekolah', 'manajerKurikulum', 'nbmManajerKurikulum',
+          'tahunPelajaran', 'semester', 'tempatTanggalRapor',
+          'spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'lastSyncedAt',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'namaSekolah', 'npsn', 'nss', 'alamatLengkap', 'kelurahan', 'kecamatan',
+          'kabupatenKota', 'provinsi', 'kodePos', 'telepon', 'emailSekolah', 'website',
+          'kepalaSekolah', 'nbmKepalaSekolah', 'manajerKurikulum', 'nbmManajerKurikulum',
+          'tahunPelajaran', 'semester', 'tempatTanggalRapor', 'logoUrl',
+          'spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'lastSyncedAt',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.namaSekolah, 1, 150)
+        && isValidString(data.npsn, 0, 20)
+        && isValidString(data.nss, 0, 30)
+        && isValidString(data.alamatLengkap, 0, 300)
+        && isValidString(data.kelurahan, 0, 80)
+        && isValidString(data.kecamatan, 0, 80)
+        && isValidString(data.kabupatenKota, 0, 80)
+        && isValidString(data.provinsi, 0, 80)
+        && isValidString(data.kodePos, 0, 12)
+        && isValidString(data.telepon, 0, 30)
+        && isValidString(data.emailSekolah, 0, 120)
+        && isValidString(data.website, 0, 150)
+        && isValidString(data.kepalaSekolah, 0, 120)
+        && isValidString(data.nbmKepalaSekolah, 0, 40)
+        && isValidString(data.manajerKurikulum, 0, 120)
+        && isValidString(data.nbmManajerKurikulum, 0, 40)
+        && isValidString(data.tahunPelajaran, 4, 20)
+        && data.semester in ['Gasal', 'Genap']
+        && isValidString(data.tempatTanggalRapor, 0, 100)
+        && (!('logoUrl' in data) || isValidString(data.logoUrl, 0, 200000))
+        && isValidString(data.spreadsheetId, 0, 128)
+        && isValidString(data.spreadsheetUrl, 0, 300)
+        && isValidString(data.spreadsheetTitle, 0, 160)
+        && isValidString(data.lastSyncedAt, 0, 60)
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRombel(data) {
+      return data.keys().hasAll([
+          'namaRombel', 'tingkat', 'fase', 'waliKelasNama', 'waliKelasNbm', 'waliKelasUid',
+          'kapasitas', 'ruang', 'tahunPelajaran', 'semester',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'namaRombel', 'tingkat', 'fase', 'waliKelasNama', 'waliKelasNbm', 'waliKelasUid',
+          'kapasitas', 'ruang', 'tahunPelajaran', 'semester',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.namaRombel, 1, 60)
+        && isValidTingkat(data.tingkat)
+        && data.fase in ['A', 'B', 'C']
+        && isValidString(data.waliKelasNama, 0, 120)
+        && isValidString(data.waliKelasNbm, 0, 40)
+        && isValidString(data.waliKelasUid, 0, 128)
+        && data.kapasitas is number && data.kapasitas >= 1 && data.kapasitas <= 100
+        && isValidString(data.ruang, 0, 50)
+        && isValidString(data.tahunPelajaran, 4, 20)
+        && data.semester in ['Gasal', 'Genap']
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll([
+          'kodeMapel', 'namaMapel', 'kelompok', 'urutan',
+          'kktpPerJenjang', 'aktifPerJenjang',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'kodeMapel', 'namaMapel', 'kelompok', 'urutan',
+          'kktpPerJenjang', 'aktifPerJenjang',
+          'guruMapelNama', 'guruMapelNbm', 'guruMapelPerRombel',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.kodeMapel, 1, 20)
+        && isValidString(data.namaMapel, 1, 120)
+        && data.kelompok in ['Wajib', 'Muatan Lokal', 'Ciri Khusus']
+        && data.urutan is number && data.urutan >= 1 && data.urutan <= 99
+        && isValidKktpMap(data.kktpPerJenjang)
+        && isValidAktifMap(data.aktifPerJenjang)
+        && isValidOptionalGuruMapel(data)
+        && (!('guruMapelPerRombel' in data) || (data.guruMapelPerRombel is map && data.guruMapelPerRombel.size() <= 40))
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'nis', 'nisn', 'namaLengkap', 'jenisKelamin', 'tempatLahir', 'tanggalLahir',
+          'agama', 'pendidikanSebelumnya', 'alamatSiswa',
+          'rombelId', 'rombelNama', 'tingkat',
+          'namaAyah', 'pekerjaanAyah', 'namaIbu', 'pekerjaanIbu', 'alamatOrtu',
+          'namaWali', 'pekerjaanWali', 'alamatWali', 'noTelp', 'statusSiswa',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nis', 'nisn', 'namaLengkap', 'jenisKelamin', 'tempatLahir', 'tanggalLahir',
+          'agama', 'pendidikanSebelumnya', 'alamatSiswa',
+          'rombelId', 'rombelNama', 'tingkat',
+          'namaAyah', 'pekerjaanAyah', 'namaIbu', 'pekerjaanIbu', 'alamatOrtu',
+          'namaWali', 'pekerjaanWali', 'alamatWali', 'noTelp', 'statusSiswa',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.nis, 0, 30)
+        && isValidString(data.nisn, 0, 20)
+        && isValidString(data.namaLengkap, 1, 120)
+        && data.jenisKelamin in ['L', 'P']
+        && isValidString(data.tempatLahir, 0, 80)
+        && isValidString(data.tanggalLahir, 0, 25)
+        && isValidString(data.agama, 0, 30)
+        && isValidString(data.pendidikanSebelumnya, 0, 120)
+        && isValidString(data.alamatSiswa, 0, 250)
+        && isValidString(data.rombelId, 0, 128)
+        && isValidString(data.rombelNama, 0, 60)
+        && isValidTingkat(data.tingkat)
+        && isValidString(data.namaAyah, 0, 120)
+        && isValidString(data.pekerjaanAyah, 0, 80)
+        && isValidString(data.namaIbu, 0, 120)
+        && isValidString(data.pekerjaanIbu, 0, 80)
+        && isValidString(data.alamatOrtu, 0, 250)
+        && isValidString(data.namaWali, 0, 120)
+        && isValidString(data.pekerjaanWali, 0, 80)
+        && isValidString(data.alamatWali, 0, 250)
+        && isValidString(data.noTelp, 0, 30)
+        && data.statusSiswa in ['Aktif', 'Mutasi', 'Lulus']
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessment(data) {
+      return data.keys().hasAll([
+          'studentId', 'rombelId', 'subjectId', 'tingkat', 'tahunPelajaran', 'semester',
+          'tp1', 'tp2', 'tp3', 'tp4', 'sts', 'sas', 'nilaiAkhir', 'kktpAcuan',
+          'statusKetercapaian', 'catatanCapaian',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'rombelId', 'subjectId', 'tingkat', 'tahunPelajaran', 'semester',
+          'tp1', 'tp2', 'tp3', 'tp4', 'sts', 'sas', 'nilaiAkhir', 'kktpAcuan',
+          'statusKetercapaian', 'catatanCapaian',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.studentId)
+        && isValidId(data.rombelId)
+        && isValidId(data.subjectId)
+        && isValidTingkat(data.tingkat)
+        && isValidString(data.tahunPelajaran, 4, 20)
+        && data.semester in ['Gasal', 'Genap']
+        && isValidScore(data.tp1)
+        && isValidScore(data.tp2)
+        && isValidScore(data.tp3)
+        && isValidScore(data.tp4)
+        && isValidScore(data.sts)
+        && isValidScore(data.sas)
+        && isValidScore(data.nilaiAkhir)
+        && isValidScore(data.kktpAcuan)
+        && data.statusKetercapaian in ['Tercapai', 'Perlu Bimbingan', 'Belum Tercapai']
+        && isValidString(data.catatanCapaian, 0, 500)
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompetencyMapping(data) {
+      return data.keys().hasAll([
+          'rombelId', 'rombelNama', 'tingkat', 'subjectId', 'tahunPelajaran', 'semester',
+          'lingkupMateriList', 'asasCatatan', 'asasSyncedAt',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rombelId', 'rombelNama', 'tingkat', 'subjectId', 'tahunPelajaran', 'semester',
+          'lingkupMateriList', 'asasCatatan', 'asasSyncedAt',
+          'guruMapelNama', 'guruMapelNbm',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.rombelId, 0, 128)
+        && isValidString(data.rombelNama, 0, 60)
+        && isValidTingkat(data.tingkat)
+        && isValidId(data.subjectId)
+        && isValidString(data.tahunPelajaran, 4, 20)
+        && data.semester in ['Gasal', 'Genap']
+        && data.lingkupMateriList is list
+        && data.lingkupMateriList.size() <= 10
+        && (data.lingkupMateriList.size() == 0 || data.lingkupMateriList[0] is map)
+        && isValidString(data.asasCatatan, 0, 500)
+        && isValidString(data.asasSyncedAt, 0, 60)
+        && isValidOptionalGuruMapel(data)
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTypeCount(val) {
+      return val is number && val >= 0 && val <= 60;
+    }
+
+    function isValidTypeCountsMap(m) {
+      return m is map
+        && m.keys().hasAll(['pgSederhana', 'pgKategori', 'mamc', 'esay', 'uraian'])
+        && m.keys().hasOnly(['pgSederhana', 'pgKategori', 'mamc', 'esay', 'uraian'])
+        && isValidTypeCount(m.pgSederhana)
+        && isValidTypeCount(m.pgKategori)
+        && isValidTypeCount(m.mamc)
+        && isValidTypeCount(m.esay)
+        && isValidTypeCount(m.uraian);
+    }
+
+    function isValidItemAssessment(data) {
+      return data.keys().hasAll([
+          'mode', 'lmNumber', 'rombelId', 'rombelNama', 'tingkat', 'subjectId',
+          'tahunPelajaran', 'semester', 'typeCounts', 'questions', 'studentScores',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'mode', 'lmNumber', 'rombelId', 'rombelNama', 'tingkat', 'subjectId',
+          'tahunPelajaran', 'semester', 'typeCounts', 'questions', 'studentScores',
+          'guruMapelNama', 'guruMapelNbm',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.mode in ['SLM', 'ASAS']
+        && data.lmNumber is number && data.lmNumber >= 0 && data.lmNumber <= 10
+        && isValidString(data.rombelId, 0, 128)
+        && isValidString(data.rombelNama, 0, 60)
+        && isValidTingkat(data.tingkat)
+        && isValidId(data.subjectId)
+        && isValidString(data.tahunPelajaran, 4, 20)
+        && data.semester in ['Gasal', 'Genap']
+        && isValidTypeCountsMap(data.typeCounts)
+        && data.questions is list
+        && data.questions.size() <= 100
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.studentScores is map
+        && data.studentScores.size() <= 100
+        && isValidOptionalGuruMapel(data)
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGradeProcessingConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll([
+          'remedialCapMode', 'allowRemedialEnrichmentOverride', 'enrichmentRule',
+          'katrolEnabled', 'katrolMin', 'katrolMax', 'roundToInteger'
+        ])
+        && cfg.keys().hasOnly([
+          'remedialCapMode', 'allowRemedialEnrichmentOverride', 'enrichmentRule',
+          'katrolEnabled', 'katrolMin', 'katrolMax', 'roundToInteger'
+        ])
+        && cfg.remedialCapMode in ['cap_kktp', 'best_score', 'avg_original_remedial']
+        && cfg.allowRemedialEnrichmentOverride is bool
+        && cfg.enrichmentRule in ['max_score', 'avg_score', 'keep_original']
+        && cfg.katrolEnabled is bool
+        && isValidScore(cfg.katrolMin)
+        && isValidScore(cfg.katrolMax)
+        && cfg.katrolMax >= cfg.katrolMin
+        && cfg.roundToInteger is bool;
+    }
+
+    function isValidGradeProcessing(data) {
+      return data.keys().hasAll([
+          'sourceMode', 'lmNumber', 'rombelId', 'rombelNama', 'tingkat', 'subjectId',
+          'tahunPelajaran', 'semester', 'kktp', 'config', 'entries',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sourceMode', 'lmNumber', 'rombelId', 'rombelNama', 'tingkat', 'subjectId',
+          'tahunPelajaran', 'semester', 'kktp', 'config', 'entries',
+          'guruMapelNama', 'guruMapelNbm',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.sourceMode in ['SLM', 'ASAS', 'REKAP']
+        && data.lmNumber is number && data.lmNumber >= 0 && data.lmNumber <= 10
+        && isValidString(data.rombelId, 0, 128)
+        && isValidString(data.rombelNama, 0, 60)
+        && isValidTingkat(data.tingkat)
+        && isValidId(data.subjectId)
+        && isValidString(data.tahunPelajaran, 4, 20)
+        && data.semester in ['Gasal', 'Genap']
+        && isValidScore(data.kktp)
+        && isValidGradeProcessingConfig(data.config)
+        && data.entries is map
+        && data.entries.size() <= 100
+        && isValidOptionalGuruMapel(data)
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSignatureDataUrl(val) {
+      return val is string
+        && val.size() <= 160000
+        && (val == '' || (val.size() >= 11 && val[0:11] == 'data:image/'));
+    }
+
+    function isValidSignatureAsset(m) {
+      return m is map
+        && m.keys().hasAll([
+          'imageDataUrl', 'whiteSensitivity', 'autoCrop', 'widthMm', 'offsetXMm', 'offsetYMm'
+        ])
+        && m.keys().hasOnly([
+          'imageDataUrl', 'whiteSensitivity', 'autoCrop', 'widthMm', 'offsetXMm', 'offsetYMm'
+        ])
+        && isValidSignatureDataUrl(m.imageDataUrl)
+        && m.whiteSensitivity is number && m.whiteSensitivity >= 0 && m.whiteSensitivity <= 100
+        && m.autoCrop is bool
+        && m.widthMm is number && m.widthMm >= 12 && m.widthMm <= 60
+        && m.offsetXMm is number && m.offsetXMm >= -25 && m.offsetXMm <= 25
+        && m.offsetYMm is number && m.offsetYMm >= -20 && m.offsetYMm <= 20;
+    }
+
+    function isValidStampAsset(m) {
+      return m is map
+        && m.keys().hasAll([
+          'enabled', 'imageDataUrl', 'whiteSensitivity', 'autoCrop',
+          'sizeMm', 'offsetXMm', 'offsetYMm', 'opacity', 'target'
+        ])
+        && m.keys().hasOnly([
+          'enabled', 'imageDataUrl', 'whiteSensitivity', 'autoCrop',
+          'sizeMm', 'offsetXMm', 'offsetYMm', 'opacity', 'target'
+        ])
+        && m.enabled is bool
+        && isValidSignatureDataUrl(m.imageDataUrl)
+        && m.whiteSensitivity is number && m.whiteSensitivity >= 0 && m.whiteSensitivity <= 100
+        && m.autoCrop is bool
+        && m.sizeMm is number && m.sizeMm >= 15 && m.sizeMm <= 55
+        && m.offsetXMm is number && m.offsetXMm >= -30 && m.offsetXMm <= 30
+        && m.offsetYMm is number && m.offsetYMm >= -20 && m.offsetYMm <= 20
+        && m.opacity is number && m.opacity >= 0.1 && m.opacity <= 1
+        && m.target in ['kepsek', 'kurikulum', 'both'];
+    }
+
+    function isValidSignatureSettings(data) {
+      return data.keys().hasAll([
+          'mode', 'kepsek', 'kurikulum', 'guruDefault', 'stamp',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'mode', 'kepsek', 'kurikulum', 'guruDefault', 'stamp',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.mode in ['manual', 'digital']
+        && isValidSignatureAsset(data.kepsek)
+        && isValidSignatureAsset(data.kurikulum)
+        && isValidSignatureAsset(data.guruDefault)
+        && isValidStampAsset(data.stamp)
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherSignature(data) {
+      return data.keys().hasAll([
+          'guruNama', 'guruNbm', 'normalizedKey', 'imageDataUrl',
+          'whiteSensitivity', 'autoCrop', 'widthMm', 'offsetXMm', 'offsetYMm',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'guruNama', 'guruNbm', 'normalizedKey', 'imageDataUrl',
+          'whiteSensitivity', 'autoCrop', 'widthMm', 'offsetXMm', 'offsetYMm',
+          'ownerId', 'allowedUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.guruNama, 1, 120)
+        && isValidString(data.guruNbm, 0, 40)
+        && isValidString(data.normalizedKey, 1, 120)
+        && isValidSignatureDataUrl(data.imageDataUrl)
+        && data.whiteSensitivity is number && data.whiteSensitivity >= 0 && data.whiteSensitivity <= 100
+        && data.autoCrop is bool
+        && data.widthMm is number && data.widthMm >= 12 && data.widthMm <= 60
+        && data.offsetXMm is number && data.offsetXMm >= -25 && data.offsetXMm <= 25
+        && data.offsetYMm is number && data.offsetYMm >= -20 && data.offsetYMm <= 20
+        && isValidId(data.ownerId)
+        && isValidAllowedUids(data.allowedUids, data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isBootstrapAdmin());
+
+      allow list: if isVerifiedUser()
+        && (isBootstrapAdmin() || existing().uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().role == 'guru'
+          || (isBootstrapAdmin() && incoming().role == 'admin')
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nbm', 'jabatan', 'updatedAt']))
+          || (isBootstrapAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nbm', 'jabatan', 'role', 'status', 'assignedRombelIds', 'updatedAt']))
+        );
+
+      allow delete: if isBootstrapAdmin() && isValidId(userId);
+    }
+
+    match /school_profiles/{profileId} {
+      allow get: if isVerifiedUser()
+        && isValidId(profileId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && hasRole(['admin'])
+        && isValidSchoolProfile(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidSchoolProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'namaSekolah', 'npsn', 'nss', 'alamatLengkap', 'kelurahan', 'kecamatan',
+              'kabupatenKota', 'provinsi', 'kodePos', 'telepon', 'emailSekolah', 'website',
+              'kepalaSekolah', 'nbmKepalaSekolah', 'manajerKurikulum', 'nbmManajerKurikulum',
+              'tahunPelajaran', 'semester', 'tempatTanggalRapor', 'logoUrl', 'updatedAt'
+            ]))
+          || (canAccessResource(existing())
+            && hasRole(['admin', 'kurikulum'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'lastSyncedAt', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(profileId)
+        && hasRole(['admin'])
+        && (existing().ownerId == request.auth.uid || isBootstrapAdmin());
+    }
+
+    match /rombels/{rombelId} {
+      allow get: if isVerifiedUser()
+        && isValidId(rombelId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(rombelId)
+        && hasRole(['admin'])
+        && isValidRombel(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(rombelId)
+        && isValidRombel(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'namaRombel', 'tingkat', 'fase', 'waliKelasNama', 'waliKelasNbm', 'waliKelasUid',
+              'kapasitas', 'ruang', 'tahunPelajaran', 'semester', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(rombelId)
+        && hasRole(['admin'])
+        && canAccessResource(existing());
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isVerifiedUser()
+        && isValidId(subjectId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(subjectId)
+        && hasRole(['admin', 'kurikulum'])
+        && isValidSubject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin', 'kurikulum'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'kodeMapel', 'namaMapel', 'kelompok', 'urutan', 'kktpPerJenjang', 'aktifPerJenjang',
+              'guruMapelNama', 'guruMapelNbm', 'guruMapelPerRombel', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(subjectId)
+        && hasRole(['admin', 'kurikulum'])
+        && canAccessResource(existing());
+    }
+
+    match /students/{studentId} {
+      allow get: if isVerifiedUser()
+        && isValidId(studentId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(studentId)
+        && hasRole(['admin', 'wali_kelas'])
+        && isValidStudent(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin', 'wali_kelas'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nis', 'nisn', 'namaLengkap', 'jenisKelamin', 'tempatLahir', 'tanggalLahir',
+              'agama', 'pendidikanSebelumnya', 'alamatSiswa',
+              'rombelId', 'rombelNama', 'tingkat',
+              'namaAyah', 'pekerjaanAyah', 'namaIbu', 'pekerjaanIbu', 'alamatOrtu',
+              'namaWali', 'pekerjaanWali', 'alamatWali', 'noTelp', 'statusSiswa', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(studentId)
+        && hasRole(['admin', 'wali_kelas'])
+        && canAccessResource(existing());
+    }
+
+    match /assessments/{assessmentId} {
+      allow get: if isVerifiedUser()
+        && isValidId(assessmentId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(assessmentId)
+        && hasRole(['admin', 'wali_kelas', 'guru'])
+        && isValidAssessment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (exists(/databases/$(database)/documents/students/$(incoming().studentId)) || existsAfter(/databases/$(database)/documents/students/$(incoming().studentId)))
+        && (exists(/databases/$(database)/documents/rombels/$(incoming().rombelId)) || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId)))
+        && (exists(/databases/$(database)/documents/subjects/$(incoming().subjectId)) || existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId)));
+
+      allow update: if isVerifiedUser()
+        && isValidId(assessmentId)
+        && isValidAssessment(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().studentId == existing().studentId
+        && incoming().subjectId == existing().subjectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin', 'wali_kelas', 'guru'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'rombelId', 'tingkat', 'tahunPelajaran', 'semester',
+              'tp1', 'tp2', 'tp3', 'tp4', 'sts', 'sas', 'nilaiAkhir', 'kktpAcuan',
+              'statusKetercapaian', 'catatanCapaian', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(assessmentId)
+        && hasRole(['admin', 'wali_kelas', 'guru'])
+        && canAccessResource(existing());
+    }
+
+    match /competency_mappings/{mappingId} {
+      allow get: if isVerifiedUser()
+        && isValidId(mappingId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(mappingId)
+        && hasRole(['admin', 'kurikulum', 'wali_kelas', 'guru'])
+        && isValidCompetencyMapping(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+          || existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(mappingId)
+        && isValidCompetencyMapping(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().subjectId == existing().subjectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin', 'kurikulum', 'wali_kelas', 'guru'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'rombelId', 'rombelNama', 'tingkat', 'tahunPelajaran', 'semester',
+              'lingkupMateriList', 'asasCatatan', 'asasSyncedAt',
+              'guruMapelNama', 'guruMapelNbm', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(mappingId)
+        && hasRole(['admin', 'kurikulum', 'wali_kelas', 'guru'])
+        && canAccessResource(existing());
+    }
+
+    match /item_assessments/{itemAssessmentId} {
+      allow get: if isVerifiedUser()
+        && isValidId(itemAssessmentId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(itemAssessmentId)
+        && hasRole(['admin', 'wali_kelas', 'guru'])
+        && isValidItemAssessment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+          || existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(itemAssessmentId)
+        && isValidItemAssessment(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().subjectId == existing().subjectId
+        && incoming().mode == existing().mode
+        && incoming().lmNumber == existing().lmNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin', 'wali_kelas', 'guru'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'rombelId', 'rombelNama', 'tingkat', 'tahunPelajaran', 'semester',
+              'typeCounts', 'questions', 'studentScores',
+              'guruMapelNama', 'guruMapelNbm', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(itemAssessmentId)
+        && hasRole(['admin', 'wali_kelas', 'guru'])
+        && canAccessResource(existing());
+    }
+
+    match /grade_processings/{processingId} {
+      allow get: if isVerifiedUser()
+        && isValidId(processingId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(processingId)
+        && hasRole(['admin', 'wali_kelas', 'guru'])
+        && isValidGradeProcessing(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+          || existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(processingId)
+        && isValidGradeProcessing(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().subjectId == existing().subjectId
+        && incoming().sourceMode == existing().sourceMode
+        && incoming().lmNumber == existing().lmNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().rombelId == ''
+          || exists(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+          || existsAfter(/databases/$(database)/documents/rombels/$(incoming().rombelId))
+        )
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin', 'wali_kelas', 'guru'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'rombelId', 'rombelNama', 'tingkat', 'tahunPelajaran', 'semester',
+              'kktp', 'config', 'entries',
+              'guruMapelNama', 'guruMapelNbm', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(processingId)
+        && hasRole(['admin', 'wali_kelas', 'guru'])
+        && canAccessResource(existing());
+    }
+
+    match /signature_settings/{settingId} {
+      allow get: if isVerifiedUser()
+        && isValidId(settingId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(settingId)
+        && hasRole(['admin'])
+        && isValidSignatureSettings(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(settingId)
+        && isValidSignatureSettings(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'mode', 'kepsek', 'kurikulum', 'guruDefault', 'stamp', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(settingId)
+        && hasRole(['admin'])
+        && (existing().ownerId == request.auth.uid || isBootstrapAdmin());
+    }
+
+    match /teacher_signatures/{signatureId} {
+      allow get: if isVerifiedUser()
+        && isValidId(signatureId)
+        && canAccessResource(existing());
+
+      allow list: if isVerifiedUser()
+        && canAccessResource(existing());
+
+      allow create: if isVerifiedUser()
+        && isValidId(signatureId)
+        && hasRole(['admin'])
+        && isValidTeacherSignature(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(signatureId)
+        && isValidTeacherSignature(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canAccessResource(existing())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guruNama', 'guruNbm', 'normalizedKey', 'imageDataUrl',
+              'whiteSensitivity', 'autoCrop', 'widthMm', 'offsetXMm', 'offsetYMm', 'updatedAt'
+            ]))
+          || ((existing().ownerId == request.auth.uid || isBootstrapAdmin())
+            && hasRole(['admin'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['allowedUids', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(signatureId)
+        && hasRole(['admin'])
+        && canAccessResource(existing());
+    }
+  }
+}

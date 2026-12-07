@@ -1,0 +1,320 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna multi-user SIAKAD Merdeka (Admin, Kepala Sekolah, Manajer Kurikulum, Wali Kelas, Guru).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nbm": { "type": "string", "maxLength": 40 },
+        "jabatan": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "kepsek", "kurikulum", "wali_kelas", "guru"] },
+        "status": { "type": "string", "enum": ["aktif", "nonaktif"] },
+        "assignedRombelIds": { "type": "array", "description": "Daftar ID rombel yang diampu (maks 20)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "assignedRombelIds", "createdAt", "updatedAt"]
+    },
+    "SchoolProfile": {
+      "title": "SchoolProfile",
+      "description": "Master Data Profil Sekolah, Pejabat Penandatangan, Tahun Pelajaran, Semester, dan Tautan Google Sheets.",
+      "type": "object",
+      "properties": {
+        "namaSekolah": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "npsn": { "type": "string", "maxLength": 20 },
+        "nss": { "type": "string", "maxLength": 30 },
+        "alamatLengkap": { "type": "string", "maxLength": 300 },
+        "kelurahan": { "type": "string", "maxLength": 80 },
+        "kecamatan": { "type": "string", "maxLength": 80 },
+        "kabupatenKota": { "type": "string", "maxLength": 80 },
+        "provinsi": { "type": "string", "maxLength": 80 },
+        "kodePos": { "type": "string", "maxLength": 12 },
+        "telepon": { "type": "string", "maxLength": 30 },
+        "emailSekolah": { "type": "string", "maxLength": 120 },
+        "website": { "type": "string", "maxLength": 150 },
+        "kepalaSekolah": { "type": "string", "maxLength": 120 },
+        "nbmKepalaSekolah": { "type": "string", "maxLength": 40 },
+        "manajerKurikulum": { "type": "string", "maxLength": 120 },
+        "nbmManajerKurikulum": { "type": "string", "maxLength": 40 },
+        "tahunPelajaran": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Gasal", "Genap"] },
+        "tempatTanggalRapor": { "type": "string", "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 200000, "description": "Data URL atau tautan gambar Logo Sekolah (maks 200KB)." },
+        "spreadsheetId": { "type": "string", "maxLength": 128 },
+        "spreadsheetUrl": { "type": "string", "maxLength": 300 },
+        "spreadsheetTitle": { "type": "string", "maxLength": 160 },
+        "lastSyncedAt": { "type": "string", "maxLength": 60 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array", "description": "Daftar UID staf sekolah yang berwenang (maks 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["namaSekolah", "npsn", "nss", "alamatLengkap", "kepalaSekolah", "nbmKepalaSekolah", "manajerKurikulum", "nbmManajerKurikulum", "tahunPelajaran", "semester", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "Rombel": {
+      "title": "Rombel",
+      "description": "Manajemen Kelas & Rombongan Belajar beserta Wali Kelas.",
+      "type": "object",
+      "properties": {
+        "namaRombel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tingkat": { "type": "number", "description": "Jenjang kelas 1 sampai 6" },
+        "fase": { "type": "string", "enum": ["A", "B", "C"] },
+        "waliKelasNama": { "type": "string", "maxLength": 120 },
+        "waliKelasNbm": { "type": "string", "maxLength": 40 },
+        "waliKelasUid": { "type": "string", "maxLength": 128 },
+        "kapasitas": { "type": "number" },
+        "ruang": { "type": "string", "maxLength": 50 },
+        "tahunPelajaran": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Gasal", "Genap"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["namaRombel", "tingkat", "fase", "waliKelasNama", "waliKelasNbm", "kapasitas", "tahunPelajaran", "semester", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Master Mata Pelajaran dengan matriks nilai KKTP dinamis per jenjang Kelas 1-6.",
+      "type": "object",
+      "properties": {
+        "kodeMapel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "namaMapel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kelompok": { "type": "string", "enum": ["Wajib", "Muatan Lokal", "Ciri Khusus"] },
+        "urutan": { "type": "number" },
+        "kktpPerJenjang": { "type": "object", "description": "Nilai KKTP per kelas k1..k6 (0-100)." },
+        "aktifPerJenjang": { "type": "object", "description": "Status aktif mapel per kelas k1..k6 (boolean)." },
+        "guruMapelNama": { "type": "string", "maxLength": 120, "description": "Nama Guru Mata Pelajaran utama penandatangan laporan." },
+        "guruMapelNbm": { "type": "string", "maxLength": 40, "description": "NBM/NIP Guru Mata Pelajaran utama." },
+        "guruMapelPerRombel": { "type": "object", "description": "Penugasan opsional Guru Mata Pelajaran berbeda per rombelId -> { nama, nbm }." },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kodeMapel", "namaMapel", "kelompok", "urutan", "kktpPerJenjang", "aktifPerJenjang", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Biodata Peserta Didik lengkap termasuk identitas orang tua/wali dan kontak.",
+      "type": "object",
+      "properties": {
+        "nis": { "type": "string", "maxLength": 30 },
+        "nisn": { "type": "string", "maxLength": 20 },
+        "namaLengkap": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "jenisKelamin": { "type": "string", "enum": ["L", "P"] },
+        "tempatLahir": { "type": "string", "maxLength": 80 },
+        "tanggalLahir": { "type": "string", "maxLength": 25 },
+        "agama": { "type": "string", "maxLength": 30 },
+        "pendidikanSebelumnya": { "type": "string", "maxLength": 120 },
+        "alamatSiswa": { "type": "string", "maxLength": 250 },
+        "rombelId": { "type": "string", "maxLength": 128 },
+        "rombelNama": { "type": "string", "maxLength": 60 },
+        "tingkat": { "type": "number" },
+        "namaAyah": { "type": "string", "maxLength": 120 },
+        "pekerjaanAyah": { "type": "string", "maxLength": 80 },
+        "namaIbu": { "type": "string", "maxLength": 120 },
+        "pekerjaanIbu": { "type": "string", "maxLength": 80 },
+        "alamatOrtu": { "type": "string", "maxLength": 250 },
+        "namaWali": { "type": "string", "maxLength": 120 },
+        "pekerjaanWali": { "type": "string", "maxLength": 80 },
+        "alamatWali": { "type": "string", "maxLength": 250 },
+        "noTelp": { "type": "string", "maxLength": 30 },
+        "statusSiswa": { "type": "string", "enum": ["Aktif", "Mutasi", "Lulus"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nis", "nisn", "namaLengkap", "jenisKelamin", "tempatLahir", "tanggalLahir", "agama", "pendidikanSebelumnya", "alamatSiswa", "rombelId", "rombelNama", "tingkat", "namaAyah", "pekerjaanAyah", "namaIbu", "pekerjaanIbu", "alamatOrtu", "namaWali", "pekerjaanWali", "alamatWali", "noTelp", "statusSiswa", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "Assessment": {
+      "title": "Assessment",
+      "description": "Data penilaian formatif/sumatif Kurikulum Merdeka dan analisis ketercapaian KKTP.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rombelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tingkat": { "type": "number" },
+        "tahunPelajaran": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Gasal", "Genap"] },
+        "tp1": { "type": "number" },
+        "tp2": { "type": "number" },
+        "tp3": { "type": "number" },
+        "tp4": { "type": "number" },
+        "sts": { "type": "number" },
+        "sas": { "type": "number" },
+        "nilaiAkhir": { "type": "number" },
+        "kktpAcuan": { "type": "number" },
+        "statusKetercapaian": { "type": "string", "enum": ["Tercapai", "Perlu Bimbingan", "Belum Tercapai"] },
+        "catatanCapaian": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "rombelId", "subjectId", "tingkat", "tahunPelajaran", "semester", "tp1", "tp2", "tp3", "tp4", "sts", "sas", "nilaiAkhir", "kktpAcuan", "statusKetercapaian", "catatanCapaian", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "CompetencyMapping": {
+      "title": "CompetencyMapping",
+      "description": "Pemetaan Kompetensi SLM (LM 1-10 & TP 1-12) serta sinkronisasi pemilihan LM/TP untuk ASAS per kelas, mapel, dan semester.",
+      "type": "object",
+      "properties": {
+        "rombelId": { "type": "string", "maxLength": 128 },
+        "rombelNama": { "type": "string", "maxLength": 60 },
+        "tingkat": { "type": "number", "description": "Jenjang kelas 1 sampai 6" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tahunPelajaran": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Gasal", "Genap"] },
+        "lingkupMateriList": { "type": "array", "description": "Daftar Lingkup Materi LM 1 s.d. LM 10 beserta TP 1 s.d. TP 12 dan status keterpilihan ASAS (maks 10 LM)." },
+        "asasCatatan": { "type": "string", "maxLength": 500 },
+        "asasSyncedAt": { "type": "string", "maxLength": 60 },
+        "guruMapelNama": { "type": "string", "maxLength": 120 },
+        "guruMapelNbm": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rombelId", "rombelNama", "tingkat", "subjectId", "tahunPelajaran", "semester", "lingkupMateriList", "asasCatatan", "asasSyncedAt", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "ItemAssessment": {
+      "title": "ItemAssessment",
+      "description": "Instrumen soal berbasis 5 jenis soal (Pilihan ganda sederhana, Pilihan ganda kategori, MAMC, Esay, Uraian) beserta pemetaan TP, skor maksimal, dan matriks skor siswa untuk SLM/ASAS.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["SLM", "ASAS"] },
+        "lmNumber": { "type": "number", "description": "0 untuk ASAS, 1-10 untuk SLM" },
+        "rombelId": { "type": "string", "maxLength": 128 },
+        "rombelNama": { "type": "string", "maxLength": 60 },
+        "tingkat": { "type": "number" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tahunPelajaran": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Gasal", "Genap"] },
+        "typeCounts": { "type": "object", "description": "Jumlah soal per jenis: pgSederhana, pgKategori, mamc, esay, uraian." },
+        "questions": { "type": "array", "description": "Daftar butir soal (maks 100) dengan nomor, jenis, kodeTp, lmNumber, tpNumber, skorMax." },
+        "studentScores": { "type": "object", "description": "Matriks skor per studentId -> { nomorSoal: skor }." },
+        "guruMapelNama": { "type": "string", "maxLength": 120 },
+        "guruMapelNbm": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "lmNumber", "rombelId", "rombelNama", "tingkat", "subjectId", "tahunPelajaran", "semester", "typeCounts", "questions", "studentScores", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "GradeProcessing": {
+      "title": "GradeProcessing",
+      "description": "Data Remedial (R1, R2), Pengayaan (P), konfigurasi aturan KKTP & Katrol Nilai berbasis rentang, serta audit Nilai Asli vs Nilai Jadi.",
+      "type": "object",
+      "properties": {
+        "sourceMode": { "type": "string", "enum": ["SLM", "ASAS", "REKAP"] },
+        "lmNumber": { "type": "number", "description": "0 untuk ASAS/REKAP, 1-10 untuk SLM" },
+        "rombelId": { "type": "string", "maxLength": 128 },
+        "rombelNama": { "type": "string", "maxLength": 60 },
+        "tingkat": { "type": "number" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tahunPelajaran": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Gasal", "Genap"] },
+        "kktp": { "type": "number" },
+        "config": { "type": "object", "description": "Aturan evaluasi remedial, pengayaan, dan konfigurasi katrol nilai berbasis rentang." },
+        "entries": { "type": "object", "description": "Map per studentId menyimpan r1, r2, p, nilaiAsliAudit, dan catatan tindak lanjut (maks 100 siswa)." },
+        "guruMapelNama": { "type": "string", "maxLength": 120 },
+        "guruMapelNbm": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sourceMode", "lmNumber", "rombelId", "rombelNama", "tingkat", "subjectId", "tahunPelajaran", "semester", "kktp", "config", "entries", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "SignatureSettings": {
+      "title": "SignatureSettings",
+      "description": "Pengaturan Tanda Tangan Digital & Cap/Stempel Sekolah (Mode Manual/Digital, gambar TTD Kepala Sekolah, National Curriculum Manager, Guru Default, dan Stempel beserta posisi, ukuran, transparansi, dan hapus latar putih).",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["manual", "digital"] },
+        "kepsek": { "type": "object", "description": "Konfigurasi gambar TTD Kepala Sekolah (imageDataUrl maks 160KB, whiteSensitivity, autoCrop, widthMm, offsetXMm, offsetYMm)." },
+        "kurikulum": { "type": "object", "description": "Konfigurasi gambar TTD National Curriculum Manager / Manajer Kurikulum." },
+        "guruDefault": { "type": "object", "description": "Konfigurasi gambar TTD Guru default bila TTD personal guru belum diunggah." },
+        "stamp": { "type": "object", "description": "Konfigurasi Cap/Stempel Sekolah (enabled, imageDataUrl maks 160KB, whiteSensitivity, autoCrop, sizeMm, offsetXMm, offsetYMm, opacity, target)." },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array", "description": "Daftar UID staf sekolah yang berwenang (maks 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "kepsek", "kurikulum", "guruDefault", "stamp", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    },
+    "TeacherSignature": {
+      "title": "TeacherSignature",
+      "description": "Tanda tangan digital individual per Guru Mapel / Wali Kelas untuk diterapkan otomatis pada laporan dan PDF A4/F4.",
+      "type": "object",
+      "properties": {
+        "guruNama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "guruNbm": { "type": "string", "maxLength": 40 },
+        "normalizedKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "imageDataUrl": { "type": "string", "maxLength": 160000 },
+        "whiteSensitivity": { "type": "number" },
+        "autoCrop": { "type": "boolean" },
+        "widthMm": { "type": "number" },
+        "offsetXMm": { "type": "number" },
+        "offsetYMm": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowedUids": { "type": "array", "description": "Daftar UID staf sekolah yang berwenang (maks 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["guruNama", "guruNbm", "normalizedKey", "imageDataUrl", "whiteSensitivity", "autoCrop", "widthMm", "offsetXMm", "offsetYMm", "ownerId", "allowedUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna terdaftar dan peran RBAC."
+    },
+    "/school_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/SchoolProfile" },
+      "description": "Profil sekolah, pejabat, tahun ajaran, dan tautan Google Sheets."
+    },
+    "/rombels/{rombelId}": {
+      "schema": { "$ref": "#/entities/Rombel" },
+      "description": "Daftar rombongan belajar (kelas) dan wali kelas."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Master mata pelajaran dan matriks KKTP dinamis kelas 1-6."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Biodata peserta didik lengkap beserta data orang tua dan wali."
+    },
+    "/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/Assessment" },
+      "description": "Nilai formatif/sumatif dan analisis ketercapaian KKTP siswa."
+    },
+    "/competency_mappings/{mappingId}": {
+      "schema": { "$ref": "#/entities/CompetencyMapping" },
+      "description": "Pemetaan SLM (LM 1-10, TP 1-12) dan pemetaan ASAS tersinkronisasi per kelas dan mata pelajaran."
+    },
+    "/item_assessments/{itemAssessmentId}": {
+      "schema": { "$ref": "#/entities/ItemAssessment" },
+      "description": "Setup instrumen butir soal dan matriks skor siswa untuk SLM per LM dan ASAS."
+    },
+    "/grade_processings/{processingId}": {
+      "schema": { "$ref": "#/entities/GradeProcessing" },
+      "description": "Rekam remedial R1/R2, pengayaan P, katrol nilai, dan audit nilai asli siswa."
+    },
+    "/signature_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SignatureSettings" },
+      "description": "Pengaturan mode TTD Manual/Digital, gambar TTD pejabat/guru default, dan stempel sekolah."
+    },
+    "/teacher_signatures/{signatureId}": {
+      "schema": { "$ref": "#/entities/TeacherSignature" },
+      "description": "Daftar gambar tanda tangan digital personal per Guru Mapel / Wali Kelas."
+    }
+  }
+}

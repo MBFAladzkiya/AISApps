@@ -1,0 +1,34 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NPM_FLAGS = "--legacy-peer-deps"
+  NETLIFY_USE_BUN = "false"
+
+# Firebase Auth reverse proxy so third-party cookie restrictions never break login on Netlify
+[[redirects]]
+  from = "/__/auth/*"
+  to = "https://gen-lang-client-0790351415.firebaseapp.com/__/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/__/firebase/init.json"
+  to = "https://gen-lang-client-0790351415.firebaseapp.com/__/firebase/init.json"
+  status = 200
+  force = true
+
+# SPA fallback for React client-side routing
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cross-Origin-Opener-Policy = "same-origin-allow-popups"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"

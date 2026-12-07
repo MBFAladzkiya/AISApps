@@ -1,0 +1,366 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Compact Typography Scale (at 100% / Normal):
+     xs=12px (badge/caption), sm=14px (body/table), base=16px (H2 card), xl/2xl=22px (H1 page) */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.35;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.4;
+  --text-base: 1rem;
+  --text-base--line-height: 1.45;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.4;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.28;
+  --text-2xl: 1.375rem;
+  --text-2xl--line-height: 1.28;
+
+  /* Institutional School Brand Primary: Navy Blue (#1E3A8A / #0F172A Light, #3B82F6 / #2563EB Dark) */
+  --color-navy-50: #eff6ff;
+  --color-navy-100: #dbeafe;
+  --color-navy-200: #bfdbfe;
+  --color-navy-300: #93c5fd;
+  --color-navy-400: #60a5fa;
+  --color-navy-500: #3b82f6;
+  --color-navy-600: #2563eb;
+  --color-navy-700: #1d4ed8;
+  --color-navy-800: #1e3a8a;
+  --color-navy-900: #172554;
+  --color-navy-950: #0f172a;
+
+  /* Cool Neutral Gray / Slate Scale (Light #F8FAFC/#F1F5F9/#E2E8F0 & Dark #0B1120/#1E293B/#334155) */
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #0b1120;
+
+  /* Explicit School Brand Semantic Aliases */
+  --color-brand-navy: #1e3a8a;
+  --color-brand-navy-deep: #0f172a;
+  --color-brand-navy-dark-accent: #3b82f6;
+  --color-brand-red: #dc2626;
+  --color-brand-red-soft: #fef2f2;
+  --color-brand-red-dark: #ef4444;
+  --color-surface-light: #f1f5f9;
+  --color-surface-dark: #0b1120;
+  --color-card-dark: #1e293b;
+  --color-border-light: #e2e8f0;
+  --color-border-dark: #334155;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 100%;
+    color-scheme: light;
+    color: #0f172a;
+    background-color: #f1f5f9;
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  /* Dynamic User Font Scale (A- = 90%, Normal A = 100%, A+ = 115%) */
+  html[data-font-scale="sm"] {
+    font-size: 90%;
+  }
+
+  html[data-font-scale="md"] {
+    font-size: 100%;
+  }
+
+  html[data-font-scale="lg"] {
+    font-size: 115%;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    color: #f8fafc;
+    background-color: #0b1120;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.42;
+    overflow-x: hidden;
+    transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  h1 {
+    font-family: var(--font-display);
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.28;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  /* Ensure grade tables use compact 14px body sizing with perfectly aligned tabular numerals */
+  table {
+    font-size: 0.875rem;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+  }
+
+  table th,
+  table td {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  :focus-visible {
+    outline: 2px solid #1e3a8a;
+    outline-offset: 2px;
+  }
+
+  html.dark :focus-visible {
+    outline-color: #3b82f6;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Proportional compact table cell & button padding (scales cleanly with rem at 90% / 100% / 115%) */
+table :is(th, td).py-3 {
+  padding-block: 0.5rem;
+}
+
+table :is(th, td).py-3\.5 {
+  padding-block: 0.5625rem;
+}
+
+table :is(th, td).py-4 {
+  padding-block: 0.625rem;
+}
+
+table :is(th, td).px-4 {
+  padding-inline: 0.75rem;
+}
+
+table :is(th, td).px-5 {
+  padding-inline: 0.875rem;
+}
+
+table :is(th, td).px-6 {
+  padding-inline: 1rem;
+}
+
+button.py-2\.5 {
+  padding-block: 0.5rem;
+}
+
+button.py-3 {
+  padding-block: 0.5625rem;
+}
+
+/* Clean Institutional Elevation Cards (Light #FFFFFF/#E2E8F0 & Dark #1E293B/#334155) */
+.sneat-card,
+.md-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+  min-width: 0;
+  overflow-wrap: break-word;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.dark .sneat-card,
+.dark .md-card {
+  background-color: #1e293b;
+  border-color: #334155;
+  box-shadow: 0 2px 8px 0 rgba(2, 6, 23, 0.45);
+}
+
+/* Floating Navbar Surface */
+.sneat-navbar {
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 8px 0 rgba(15, 23, 42, 0.06);
+}
+
+.dark .sneat-navbar {
+  background-color: rgba(30, 41, 59, 0.95);
+  border-color: #334155;
+  box-shadow: 0 2px 10px 0 rgba(2, 6, 23, 0.48);
+}
+
+/* Institutional Deep Navy Sidebar (#0F172A) */
+.sneat-sidebar {
+  background-color: #0f172a;
+  box-shadow: 0 2px 10px 0 rgba(15, 23, 42, 0.22);
+}
+
+.dark .sneat-sidebar {
+  background-color: #0f172a;
+  box-shadow: 0 2px 12px 0 rgba(2, 6, 23, 0.55);
+}
+
+/* Safe area support for modern smartphones & tablets */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Subtle thin scrollbar for sidebars and data grids */
+.sneat-scroll,
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+}
+
+.dark .sneat-scroll,
+.dark .overflow-x-auto {
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.sneat-scroll::-webkit-scrollbar,
+.overflow-x-auto::-webkit-scrollbar {
+  width: 5px;
+  height: 6px;
+}
+
+.sneat-scroll::-webkit-scrollbar-track,
+.overflow-x-auto::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sneat-scroll::-webkit-scrollbar-thumb,
+.overflow-x-auto::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.45);
+  border-radius: 9999px;
+}
+
+.dark .sneat-scroll::-webkit-scrollbar-thumb,
+.dark .overflow-x-auto::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.35);
+}
+
+/* Official Google Sign-In Material Button */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-sizing: border-box;
+  color: #0f172a;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  height: 48px;
+  letter-spacing: 0.01em;
+  outline: none;
+  overflow: hidden;
+  padding: 0 18px;
+  position: relative;
+  text-align: center;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  vertical-align: middle;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dark .gsi-material-button {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+.gsi-material-button:hover:not(:disabled) {
+  background-color: #f8fafc;
+  border-color: #1e3a8a;
+  box-shadow: 0 2px 6px rgba(30, 58, 138, 0.14);
+}
+
+.dark .gsi-material-button:hover:not(:disabled) {
+  background-color: #273549;
+  border-color: #3b82f6;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.45);
+}
+
+.gsi-material-button:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.gsi-material-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.gsi-material-button .gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.gsi-material-button .gsi-material-button-icon {
+  height: 18px;
+  width: 18px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
