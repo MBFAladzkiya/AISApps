@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import type {
   Assessment,
+  CompetencyMapping,
   GenderType,
   GradeProcessingConfig,
   GradeSourceMode,
@@ -13,6 +14,7 @@ import type {
   Student,
   StudentStatus,
   Subject,
+  TujuanPembelajaranItem,
 } from '../types/siakad';
 import { clampTingkat, sanitizeStr } from '../types/siakad';
 import type { LearningEvaluationSummary } from './itemAnalytics';
@@ -446,6 +448,460 @@ export function exportFullWorkbookExcel(params: {
   XLSX.writeFile(wb, `Database_Lengkap_${safeSchool}.xlsx`);
 }
 
+export const COMPETENCY_TEMPLATE_HEADERS = [
+  'LM',
+  'Judul Lingkup Materi',
+  'TP',
+  'Kode TP',
+  'Rincian Tujuan Pembelajaran (TP)',
+  'Diujikan di ASAS (Ya/Tidak)',
+] as const;
+
+export interface ParsedCompetencyImportResult {
+  lingkupMateriList: LingkupMateriItem[];
+  asasCatatan: string;
+  sourceSheetName: string;
+  totalRowsRead: number;
+  totalLm: number;
+  totalTp: number;
+  asasTpCount: number;
+  warnings: { rowNumber: number; message: string }[];
+  errors: { rowNumber: number; message: string }[];
+}
+
+export function downloadCompetencyMappingTemplateXlsx(params?: {
+  rombelNama?: string;
+  subjectName?: string;
+  subjectCode?: string;
+  tahunPelajaran?: string;
+  semester?: SemesterType;
+}): void {
+  const rombel = params?.rombelNama || 'Kelas 1';
+  const subj = params?.subjectName || 'Mata Pelajaran';
+  const subjCode = params?.subjectCode || 'MAPEL';
+  const tpTa = params?.tahunPelajaran || '2026/2027';
+  const sem = params?.semester || 'Gasal';
+
+  const sampleRows: (string | number)[][] = [
+    [
+      'LM 1',
+      `Konsep Dasar & Pemahaman Awal ${subj}`,
+      'TP 1',
+      'LM1.TP1',
+      `Mengidentifikasi konsep utama dan istilah dasar pada lingkup materi pertama ${subj}.`,
+      'Ya',
+    ],
+    [
+      'LM 1',
+      `Konsep Dasar & Pemahaman Awal ${subj}`,
+      'TP 2',
+      'LM1.TP2',
+      `Menjelaskan kembali informasi esensial ${subj} secara lisan maupun tertulis dengan runtut.`,
+      'Ya',
+    ],
+    [
+      'LM 1',
+      `Konsep Dasar & Pemahaman Awal ${subj}`,
+      'TP 3',
+      'LM1.TP3',
+      `Menerapkan pemahaman dasar ${subj} dalam latihan kontekstual sederhana di kelas.`,
+      'Tidak',
+    ],
+    [
+      'LM 2',
+      `Penerapan & Pemecahan Masalah ${subj}`,
+      'TP 1',
+      'LM2.TP1',
+      `Menganalisis permasalahan sehari-hari yang berkaitan dengan materi kedua ${subj}.`,
+      'Ya',
+    ],
+    [
+      'LM 2',
+      `Penerapan & Pemecahan Masalah ${subj}`,
+      'TP 2',
+      'LM2.TP2',
+      `Menyelesaikan tugas terstruktur berdasarkan prosedur ${subj} secara tepat.`,
+      'Ya',
+    ],
+  ];
+
+  const wsMain = XLSX.utils.aoa_to_sheet([[...COMPETENCY_TEMPLATE_HEADERS], ...sampleRows]);
+  wsMain['!cols'] = [
+    { wch: 10 },
+    { wch: 36 },
+    { wch: 10 },
+    { wch: 13 },
+    { wch: 62 },
+    { wch: 26 },
+  ];
+
+  const infoRows: (string | number)[][] = [
+    ['Atribut', 'Nilai'],
+    ['Kelas / Rombel', rombel],
+    ['Mata Pelajaran', subj],
+    ['Tahun Pelajaran', tpTa],
+    ['Semester', sem],
+    [
+      'Catatan ASAS',
+      `ASAS Semester ${sem} mencakup LM 1 dan LM 2 yang ditandai "Ya" pada kolom Diujikan di ASAS.`,
+    ],
+    [],
+    ['Petunjuk Pengisian Template Pemetaan SLM & ASAS:', ''],
+    ['1. Kolom LM', 'Isi nomor Lingkup Materi 1 s.d. 10 (contoh: "LM 1" atau "1").'],
+    ['2. Judul Lingkup Materi', 'Boleh diisi pada baris pertama tiap LM; baris TP berikutnya pada LM yang sama akan mengikuti otomatis.'],
+    ['3. Kolom TP & Kode TP', 'Isi nomor TP 1 s.d. 12 (contoh: "TP 1" atau "1"). Jika dikosongkan, sistem akan memberi nomor & kode otomatis (LMx.TPy).'],
+    ['4. Diujikan di ASAS', 'Isi "Ya" agar TP masuk kisi-kisi ASAS, atau "Tidak" jika hanya untuk SLM.'],
+  ];
+  const wsInfo = XLSX.utils.aoa_to_sheet(infoRows);
+  wsInfo['!cols'] = [{ wch: 34 }, { wch: 72 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, wsMain, 'Pemetaan_SLM_ASAS');
+  XLSX.utils.book_append_sheet(wb, wsInfo, 'Info_Catatan');
+
+  const safeSubj = subjCode.replace(/[^a-zA-Z0-9_-]/g, '_');
+  XLSX.writeFile(wb, `Template_Pemetaan_SLM_ASAS_${safeSubj}_${sem}.xlsx`);
+}
+
+function parseAsasFlag(raw: string): boolean {
+  const v = raw.trim().toLowerCase();
+  if (!v) return false;
+  return (
+    v === 'ya' ||
+    v === 'y' ||
+    v === 'yes' ||
+    v === '1' ||
+    v === 'true' ||
+    v === 'v' ||
+    v === '✓' ||
+    v === '✔' ||
+    v === 'x' ||
+    v === 'asas' ||
+    v === 'aktif' ||
+    v === 'diujikan' ||
+    v.includes('diujikan') ||
+    v.startsWith('ya')
+  );
+}
+
+function parseLeadingNumber(raw: string, pattern: RegExp): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const matched = trimmed.match(pattern);
+  if (matched && matched[1]) {
+    const num = parseInt(matched[1], 10);
+    return Number.isFinite(num) ? num : null;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const num = parseInt(trimmed, 10);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
+export async function parseCompetencyMappingExcel(
+  file: File
+): Promise<ParsedCompetencyImportResult> {
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array' });
+
+  const targetSheetName =
+    wb.SheetNames.find((n) => {
+      const low = n.toLowerCase();
+      return low.includes('pemetaan_slm') || low.includes('slm_asas') || low.includes('slm');
+    }) ||
+    wb.SheetNames.find((n) => n.toLowerCase().includes('pemetaan')) ||
+    wb.SheetNames[0];
+
+  if (!targetSheetName || !wb.Sheets[targetSheetName]) {
+    return {
+      lingkupMateriList: [],
+      asasCatatan: '',
+      sourceSheetName: '',
+      totalRowsRead: 0,
+      totalLm: 0,
+      totalTp: 0,
+      asasTpCount: 0,
+      warnings: [],
+      errors: [{ rowNumber: 1, message: 'Sheet data pemetaan tidak ditemukan dalam berkas Excel.' }],
+    };
+  }
+
+  const sheet = wb.Sheets[targetSheetName];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+
+  const warnings: { rowNumber: number; message: string }[] = [];
+  const errors: { rowNumber: number; message: string }[] = [];
+
+  if (rawRows.length === 0) {
+    return {
+      lingkupMateriList: [],
+      asasCatatan: '',
+      sourceSheetName: targetSheetName,
+      totalRowsRead: 0,
+      totalLm: 0,
+      totalTp: 0,
+      asasTpCount: 0,
+      warnings,
+      errors: [{ rowNumber: 1, message: 'Sheet tidak memiliki baris data. Pastikan baris header berada di baris 1.' }],
+    };
+  }
+
+  // Extract optional Catatan ASAS from Info_Catatan or Pemetaan_ASAS sheet
+  let asasCatatan = '';
+  const infoSheetName = wb.SheetNames.find((n) => n.toLowerCase().includes('info'));
+  if (infoSheetName && wb.Sheets[infoSheetName]) {
+    const infoMatrix = XLSX.utils.sheet_to_json<(string | number)[]>(wb.Sheets[infoSheetName], {
+      header: 1,
+      defval: '',
+    });
+    for (const row of infoMatrix) {
+      const k = String(row[0] ?? '').trim().toLowerCase();
+      if (k.includes('catatan asas')) {
+        const val = String(row[1] ?? '').trim();
+        if (val) {
+          asasCatatan = sanitizeStr(val, 500);
+          break;
+        }
+      }
+    }
+  }
+  if (!asasCatatan) {
+    const asasSheetName = wb.SheetNames.find((n) => n.toLowerCase() === 'pemetaan_asas');
+    if (asasSheetName && wb.Sheets[asasSheetName]) {
+      const asasMatrix = XLSX.utils.sheet_to_json<(string | number)[]>(wb.Sheets[asasSheetName], {
+        header: 1,
+        defval: '',
+      });
+      for (const row of asasMatrix) {
+        const k = String(row[0] ?? '').trim().toLowerCase();
+        if (k.startsWith('catatan asas')) {
+          const val = String(row[1] ?? '').trim();
+          if (val) {
+            asasCatatan = sanitizeStr(val, 500);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Group parsed entries by lmNumber (1..10)
+  const lmMap = new Map<
+    number,
+    {
+      lmNumber: number;
+      judulLm: string;
+      includedInAsas: boolean;
+      tps: TujuanPembelajaranItem[];
+    }
+  >();
+
+  let lastLmNum: number | null = null;
+  let totalRowsRead = 0;
+
+  rawRows.forEach((row, idx) => {
+    const rowNumber = idx + 2;
+
+    const lmRaw = pickField(row, [
+      'lm',
+      'nolm',
+      'nomorlm',
+      'lingkupmateri',
+      'kodelM'.toLowerCase(),
+    ]);
+    const judulLmRaw = sanitizeStr(
+      pickField(row, [
+        'judullingkupmateri',
+        'judullm',
+        'namalm',
+        'materi',
+        'judullingkupmateriasas',
+      ]),
+      180
+    );
+    const tpRaw = pickField(row, ['tp', 'notp', 'nomortp']);
+    const kodeTpRaw = sanitizeStr(pickField(row, ['kodetp', 'kode']), 24);
+    const deskripsiRaw = sanitizeStr(
+      pickField(row, [
+        'rinciantujuanpembelajarantp',
+        'tujuanpembelajaran',
+        'rinciantujuanpembelajaran',
+        'deskripsitp',
+        'deskripsi',
+        'rinciantp',
+        'tujuanpembelajarandiujikanasas',
+        'indikator',
+      ]),
+      300
+    );
+    const asasRaw = pickField(row, [
+      'diujikandiasasyatidak',
+      'diujikandiasas',
+      'statusasas',
+      'asas',
+      'masukasas',
+      'includedinasas',
+    ]);
+    const rowCatatan = sanitizeStr(pickField(row, ['catatanasas', 'catatan']), 500);
+    if (rowCatatan && !asasCatatan) {
+      asasCatatan = rowCatatan;
+    }
+
+    // Skip footer/note rows like "Catatan ASAS:" or completely blank rows
+    const firstNonEmpty = Object.values(row)
+      .map((v) => String(v ?? '').trim())
+      .find(Boolean);
+    if (!firstNonEmpty) return;
+    if (firstNonEmpty.toLowerCase().startsWith('catatan asas')) {
+      const vals = Object.values(row)
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean);
+      if (vals[1] && !asasCatatan) asasCatatan = sanitizeStr(vals[1], 500);
+      return;
+    }
+
+    totalRowsRead += 1;
+
+    // Resolve lmNumber from LM column, Kode TP (e.g. LM2.TP1), or carry-forward lastLmNum
+    let lmNum =
+      parseLeadingNumber(lmRaw, /lm\s*[-_.]?\s*(\d+)/i) ??
+      parseLeadingNumber(kodeTpRaw, /lm\s*[-_.]?\s*(\d+)/i);
+
+    if (lmNum === null && (judulLmRaw || deskripsiRaw) && lastLmNum !== null) {
+      lmNum = lastLmNum;
+    }
+
+    if (lmNum === null) {
+      warnings.push({
+        rowNumber,
+        message: 'Nomor LM tidak terdeteksi (isi angka 1–10 atau "LM 1"). Baris dilewati.',
+      });
+      return;
+    }
+
+    if (lmNum < 1 || lmNum > 10) {
+      warnings.push({
+        rowNumber,
+        message: `LM ${lmNum} melebihi batas maksimal (LM 1 s.d. LM 10). Baris dilewati.`,
+      });
+      return;
+    }
+
+    lastLmNum = lmNum;
+
+    let group = lmMap.get(lmNum);
+    if (!group) {
+      group = {
+        lmNumber: lmNum,
+        judulLm: judulLmRaw,
+        includedInAsas: false,
+        tps: [],
+      };
+      lmMap.set(lmNum, group);
+    } else if (judulLmRaw && !group.judulLm) {
+      group.judulLm = judulLmRaw;
+    }
+
+    const isAsas = parseAsasFlag(asasRaw);
+
+    // Allow LM-only row (no TP code/description)
+    const hasTpContent = Boolean(
+      deskripsiRaw || (kodeTpRaw && kodeTpRaw !== '-') || tpRaw
+    );
+    if (!hasTpContent) {
+      if (isAsas) group.includedInAsas = true;
+      return;
+    }
+
+    // Resolve tpNumber (1..12)
+    let tpNum =
+      parseLeadingNumber(tpRaw, /tp\s*[-_.]?\s*(\d+)/i) ??
+      parseLeadingNumber(kodeTpRaw, /tp\s*[-_.]?\s*(\d+)/i);
+
+    const usedTpNums = new Set(group.tps.map((t) => t.tpNumber));
+    if (tpNum === null || tpNum < 1 || tpNum > 12 || usedTpNums.has(tpNum)) {
+      if (tpNum !== null && (tpNum < 1 || tpNum > 12)) {
+        warnings.push({
+          rowNumber,
+          message: `Nomor TP ${tpNum} pada LM ${lmNum} di luar rentang 1–12; dinomori ulang otomatis.`,
+        });
+      }
+      let nextAvailable = -1;
+      for (let candidate = 1; candidate <= 12; candidate++) {
+        if (!usedTpNums.has(candidate)) {
+          nextAvailable = candidate;
+          break;
+        }
+      }
+      if (nextAvailable === -1) {
+        warnings.push({
+          rowNumber,
+          message: `LM ${lmNum} sudah mencapai batas maksimal 12 TP. Baris dilewati.`,
+        });
+        return;
+      }
+      tpNum = nextAvailable;
+    }
+
+    const normalizedCode =
+      kodeTpRaw && kodeTpRaw !== '-' ? sanitizeStr(kodeTpRaw, 20) : `LM${lmNum}.TP${tpNum}`;
+
+    group.tps.push({
+      tpNumber: tpNum,
+      kodeTp: normalizedCode,
+      deskripsi: deskripsiRaw,
+      includedInAsas: isAsas,
+    });
+    if (isAsas) {
+      group.includedInAsas = true;
+    }
+  });
+
+  const lingkupMateriList: LingkupMateriItem[] = Array.from(lmMap.values())
+    .sort((a, b) => a.lmNumber - b.lmNumber)
+    .slice(0, 10)
+    .map((g) => {
+      const sortedTps = g.tps
+        .sort((a, b) => a.tpNumber - b.tpNumber)
+        .slice(0, 12);
+      const anyTpAsas = sortedTps.some((t) => t.includedInAsas);
+      return {
+        lmNumber: g.lmNumber,
+        judulLm: g.judulLm || `Lingkup Materi ${g.lmNumber}`,
+        aktif: true,
+        includedInAsas: sortedTps.length > 0 ? anyTpAsas : g.includedInAsas,
+        tujuanPembelajaran: sortedTps,
+      };
+    });
+
+  if (lingkupMateriList.length === 0) {
+    errors.push({
+      rowNumber: 1,
+      message:
+        'Tidak ada data LM & TP yang valid ditemukan. Gunakan Template Excel agar nama kolom sesuai.',
+    });
+  }
+
+  const totalTp = lingkupMateriList.reduce((acc, lm) => acc + lm.tujuanPembelajaran.length, 0);
+  const asasTpCount = lingkupMateriList.reduce(
+    (acc, lm) => acc + lm.tujuanPembelajaran.filter((t) => t.includedInAsas).length,
+    0
+  );
+
+  return {
+    lingkupMateriList,
+    asasCatatan,
+    sourceSheetName: targetSheetName,
+    totalRowsRead,
+    totalLm: lingkupMateriList.length,
+    totalTp,
+    asasTpCount,
+    warnings,
+    errors,
+  };
+}
+
 export function exportCompetencyMappingExcel(params: {
   rombelNama: string;
   tingkat: number;
@@ -455,6 +911,8 @@ export function exportCompetencyMappingExcel(params: {
   semester: SemesterType;
   lingkupMateriList: LingkupMateriItem[];
   asasCatatan?: string;
+  guruMapelNama?: string;
+  guruMapelNbm?: string;
 }): void {
   const wb = XLSX.utils.book_new();
 
@@ -466,9 +924,10 @@ export function exportCompetencyMappingExcel(params: {
     'Semester',
     'LM',
     'Judul Lingkup Materi',
+    'TP',
     'Kode TP',
     'Rincian Tujuan Pembelajaran (TP)',
-    'Diujikan di ASAS',
+    'Diujikan di ASAS (Ya/Tidak)',
   ];
 
   const slmRows: (string | number)[][] = [];
@@ -484,6 +943,7 @@ export function exportCompetencyMappingExcel(params: {
         params.semester,
         `LM ${lm.lmNumber}`,
         lm.judulLm,
+        '-',
         '-',
         '',
         lm.includedInAsas ? 'Ya' : 'Tidak',
@@ -501,6 +961,7 @@ export function exportCompetencyMappingExcel(params: {
         params.semester,
         `LM ${lm.lmNumber}`,
         lm.judulLm,
+        `TP ${tp.tpNumber}`,
         tp.kodeTp || `LM${lm.lmNumber}.TP${tp.tpNumber}`,
         tp.deskripsi,
         tp.includedInAsas ? 'Ya' : 'Tidak',
@@ -518,10 +979,11 @@ export function exportCompetencyMappingExcel(params: {
     { wch: 15 },
     { wch: 11 },
     { wch: 8 },
-    { wch: 30 },
+    { wch: 32 },
+    { wch: 8 },
     { wch: 12 },
-    { wch: 52 },
-    { wch: 16 },
+    { wch: 54 },
+    { wch: 24 },
   ];
   XLSX.utils.book_append_sheet(wb, wsSlm, 'Pemetaan_SLM');
 
@@ -533,6 +995,7 @@ export function exportCompetencyMappingExcel(params: {
     'Semester',
     'LM',
     'Judul Lingkup Materi (ASAS)',
+    'TP',
     'Kode TP',
     'Tujuan Pembelajaran Diujikan (ASAS)',
     'Status ASAS',
@@ -545,9 +1008,158 @@ export function exportCompetencyMappingExcel(params: {
   wsAsas['!cols'] = wsSlm['!cols'];
   XLSX.utils.book_append_sheet(wb, wsAsas, 'Pemetaan_ASAS');
 
+  const infoRows: (string | number)[][] = [
+    ['Atribut', 'Nilai'],
+    ['Kelas / Rombel', params.rombelNama],
+    ['Tingkat', params.tingkat],
+    ['Kode Mapel', params.subjectCode],
+    ['Mata Pelajaran', params.subjectName],
+    ['Tahun Pelajaran', params.tahunPelajaran],
+    ['Semester', params.semester],
+    ['Guru Mata Pelajaran', params.guruMapelNama || '-'],
+    ['NBM Guru Mapel', params.guruMapelNbm || '-'],
+    ['Catatan ASAS', params.asasCatatan || ''],
+  ];
+  const wsInfo = XLSX.utils.aoa_to_sheet(infoRows);
+  wsInfo['!cols'] = [{ wch: 24 }, { wch: 64 }];
+  XLSX.utils.book_append_sheet(wb, wsInfo, 'Info_Catatan');
+
   const safeRombel = params.rombelNama.replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeSubj = params.subjectCode.replace(/[^a-zA-Z0-9_-]/g, '_');
   XLSX.writeFile(wb, `Pemetaan_Kompetensi_${safeRombel}_${safeSubj}_${params.semester}.xlsx`);
+}
+
+export function exportClassCompetencyMappingsExcel(params: {
+  rombelNama: string;
+  tingkat: number;
+  tahunPelajaran: string;
+  semester: SemesterType;
+  subjects: Subject[];
+  mappingsBySubjectId: Map<string, CompetencyMapping>;
+}): void {
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Rekap Kelengkapan per Mapel
+  const summaryHeaders = [
+    'Kode Mapel',
+    'Mata Pelajaran',
+    'Kelompok',
+    'Jumlah LM (SLM)',
+    'Jumlah TP (SLM)',
+    'LM Diujikan ASAS',
+    'TP Diujikan ASAS',
+    'Cakupan ASAS (%)',
+    'Catatan ASAS',
+  ];
+  const summaryRows: (string | number)[][] = [];
+  const detailRows: (string | number)[][] = [];
+
+  params.subjects.forEach((subj) => {
+    const mapping = params.mappingsBySubjectId.get(subj.id);
+    const lms = mapping?.lingkupMateriList || [];
+    const totalLm = lms.length;
+    const totalTp = lms.reduce((acc, lm) => acc + lm.tujuanPembelajaran.length, 0);
+    const asasLm = lms.filter(
+      (lm) => lm.includedInAsas || lm.tujuanPembelajaran.some((t) => t.includedInAsas)
+    ).length;
+    const asasTp = lms.reduce(
+      (acc, lm) => acc + lm.tujuanPembelajaran.filter((t) => t.includedInAsas).length,
+      0
+    );
+    const pct = totalTp > 0 ? Math.round((asasTp / totalTp) * 100) : 0;
+
+    summaryRows.push([
+      subj.kodeMapel,
+      subj.namaMapel,
+      subj.kelompok,
+      totalLm,
+      totalTp,
+      asasLm,
+      asasTp,
+      pct,
+      mapping?.asasCatatan || '-',
+    ]);
+
+    lms.forEach((lm) => {
+      if (lm.tujuanPembelajaran.length === 0) {
+        detailRows.push([
+          params.rombelNama,
+          params.tingkat,
+          subj.kodeMapel,
+          subj.namaMapel,
+          params.semester,
+          `LM ${lm.lmNumber}`,
+          lm.judulLm,
+          '-',
+          '-',
+          '',
+          lm.includedInAsas ? 'Ya' : 'Tidak',
+        ]);
+        return;
+      }
+      lm.tujuanPembelajaran.forEach((tp) => {
+        detailRows.push([
+          params.rombelNama,
+          params.tingkat,
+          subj.kodeMapel,
+          subj.namaMapel,
+          params.semester,
+          `LM ${lm.lmNumber}`,
+          lm.judulLm,
+          `TP ${tp.tpNumber}`,
+          tp.kodeTp || `LM${lm.lmNumber}.TP${tp.tpNumber}`,
+          tp.deskripsi,
+          tp.includedInAsas ? 'Ya' : 'Tidak',
+        ]);
+      });
+    });
+  });
+
+  const wsSummary = XLSX.utils.aoa_to_sheet([summaryHeaders, ...summaryRows]);
+  wsSummary['!cols'] = [
+    { wch: 12 },
+    { wch: 28 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 44 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap_Mapel_Kelas');
+
+  const detailHeaders = [
+    'Kelas / Rombel',
+    'Tingkat',
+    'Kode Mapel',
+    'Mata Pelajaran',
+    'Semester',
+    'LM',
+    'Judul Lingkup Materi',
+    'TP',
+    'Kode TP',
+    'Rincian Tujuan Pembelajaran (TP)',
+    'Diujikan di ASAS (Ya/Tidak)',
+  ];
+  const wsDetail = XLSX.utils.aoa_to_sheet([detailHeaders, ...detailRows]);
+  wsDetail['!cols'] = [
+    { wch: 16 },
+    { wch: 9 },
+    { wch: 12 },
+    { wch: 24 },
+    { wch: 11 },
+    { wch: 8 },
+    { wch: 32 },
+    { wch: 8 },
+    { wch: 12 },
+    { wch: 54 },
+    { wch: 24 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsDetail, 'Pemetaan_Semua_Mapel');
+
+  const safeRombel = params.rombelNama.replace(/[^a-zA-Z0-9_-]/g, '_');
+  XLSX.writeFile(wb, `Pemetaan_SLM_ASAS_Semua_Mapel_${safeRombel}_${params.semester}.xlsx`);
 }
 
 export function exportItemAssessmentExcel(params: {

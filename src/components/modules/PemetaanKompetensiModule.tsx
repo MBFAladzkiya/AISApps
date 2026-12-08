@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookMarked,
   Check,
   CheckSquare,
@@ -7,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileSpreadsheet,
   Layers,
   Minus,
   Plus,
@@ -16,15 +18,24 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import { useSiakad } from '../../context/SiakadContext';
-import { exportCompetencyMappingExcel } from '../../lib/excelService';
+import {
+  downloadCompetencyMappingTemplateXlsx,
+  exportClassCompetencyMappingsExcel,
+  exportCompetencyMappingExcel,
+  parseCompetencyMappingExcel,
+  type ParsedCompetencyImportResult,
+} from '../../lib/excelService';
 import { generateCompetencyMappingPdf } from '../../lib/pdfService';
 import { GuruMapelBar } from '../GuruMapelBar';
 import {
   getFaseByTingkat,
   getKktpKey,
   resolveGuruMapel,
+  type CompetencyMapping,
   type LingkupMateriItem,
   type PaperSize,
   type SemesterType,
@@ -116,6 +127,57 @@ function buildSampleSlmTemplate(subjectName: string, tingkat: number): LingkupMa
   ];
 }
 
+function mergeLingkupMateriLists(
+  existing: LingkupMateriItem[],
+  incoming: LingkupMateriItem[]
+): LingkupMateriItem[] {
+  const byLm = new Map<number, LingkupMateriItem>();
+
+  existing.forEach((lm) => {
+    byLm.set(lm.lmNumber, {
+      ...lm,
+      tujuanPembelajaran: lm.tujuanPembelajaran.map((tp) => ({ ...tp })),
+    });
+  });
+
+  incoming.forEach((inc) => {
+    const prev = byLm.get(inc.lmNumber);
+    if (!prev) {
+      byLm.set(inc.lmNumber, {
+        ...inc,
+        tujuanPembelajaran: inc.tujuanPembelajaran.map((tp) => ({ ...tp })),
+      });
+      return;
+    }
+
+    const tpByNum = new Map<number, TujuanPembelajaranItem>();
+    prev.tujuanPembelajaran.forEach((tp) => tpByNum.set(tp.tpNumber, { ...tp }));
+    inc.tujuanPembelajaran.forEach((tp) => tpByNum.set(tp.tpNumber, { ...tp }));
+
+    const mergedTps = Array.from(tpByNum.values())
+      .sort((a, b) => a.tpNumber - b.tpNumber)
+      .slice(0, MAX_TP);
+
+    const incTitle = inc.judulLm.trim();
+    const isFallbackTitle = incTitle === `Lingkup Materi ${inc.lmNumber}`;
+
+    byLm.set(inc.lmNumber, {
+      ...prev,
+      judulLm: incTitle && (!isFallbackTitle || !prev.judulLm.trim()) ? incTitle : prev.judulLm,
+      aktif: true,
+      includedInAsas:
+        mergedTps.length > 0
+          ? mergedTps.some((t) => t.includedInAsas)
+          : prev.includedInAsas || inc.includedInAsas,
+      tujuanPembelajaran: mergedTps,
+    });
+  });
+
+  return Array.from(byLm.values())
+    .sort((a, b) => a.lmNumber - b.lmNumber)
+    .slice(0, MAX_LM);
+}
+
 export const PemetaanKompetensiModule: React.FC = () => {
   const {
     schoolProfile,
@@ -145,6 +207,16 @@ export const PemetaanKompetensiModule: React.FC = () => {
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copySourceId, setCopySourceId] = useState('');
+
+  // Excel / CSV Import modal state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [importParsing, setImportParsing] = useState(false);
+  const [importResult, setImportResult] = useState<ParsedCompetencyImportResult | null>(null);
+  const [importMode, setImportMode] = useState<'replace' | 'merge'>('replace');
+  const [autoSaveImport, setAutoSaveImport] = useState(true);
+  const [applyingImport, setApplyingImport] = useState(false);
 
   // Build available class/rombel options (prefer actual Rombels; fallback to Kelas 1..6)
   const classOptions: ClassOption[] = useMemo(() => {
@@ -563,7 +635,142 @@ export const PemetaanKompetensiModule: React.FC = () => {
       semester: selectedSemester,
       lingkupMateriList: lmList,
       asasCatatan,
+      guruMapelNama: guruMapelNama.trim(),
+      guruMapelNbm: guruMapelNbm.trim(),
     });
+    pushToast(
+      'success',
+      `Pemetaan SLM & ASAS ${currentSubject.namaMapel} (${currentClass.rombelNama}) berhasil diekspor ke Excel.`
+    );
+  };
+
+  const handleDownloadTemplate = () => {
+    downloadCompetencyMappingTemplateXlsx({
+      rombelNama: currentClass?.rombelNama,
+      subjectName: currentSubject?.namaMapel,
+      subjectCode: currentSubject?.kodeMapel,
+      tahunPelajaran: schoolProfile?.tahunPelajaran || '2026/2027',
+      semester: selectedSemester,
+    });
+    pushToast('success', 'Template Excel Pemetaan SLM & ASAS berhasil diunduh.');
+  };
+
+  const openImportModal = () => {
+    setImportModalOpen(true);
+  };
+
+  const closeImportModal = () => {
+    if (applyingImport) return;
+    setImportModalOpen(false);
+    setImportFileName('');
+    setImportResult(null);
+    setImportParsing(false);
+  };
+
+  const handleImportFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImportModalOpen(true);
+    setImportFileName(file.name);
+    setImportParsing(true);
+    setImportResult(null);
+
+    try {
+      const parsed = await parseCompetencyMappingExcel(file);
+      setImportResult(parsed);
+      if (parsed.errors.length > 0) {
+        pushToast('error', parsed.errors[0].message);
+      } else if (parsed.warnings.length > 0) {
+        pushToast(
+          'info',
+          `Terbaca ${parsed.totalLm} LM & ${parsed.totalTp} TP dengan ${parsed.warnings.length} catatan penyesuaian.`
+        );
+      }
+    } catch {
+      setImportResult({
+        lingkupMateriList: [],
+        asasCatatan: '',
+        sourceSheetName: '',
+        totalRowsRead: 0,
+        totalLm: 0,
+        totalTp: 0,
+        asasTpCount: 0,
+        warnings: [],
+        errors: [
+          {
+            rowNumber: 1,
+            message:
+              'Gagal membaca berkas. Pastikan format file adalah .xlsx, .xls, atau .csv yang valid.',
+          },
+        ],
+      });
+      pushToast('error', 'Gagal membaca file Excel/CSV pemetaan.');
+    } finally {
+      setImportParsing(false);
+    }
+  };
+
+  const handleApplyImport = async () => {
+    if (!importResult || importResult.lingkupMateriList.length === 0 || !currentClass || !currentSubject) {
+      return;
+    }
+
+    const finalLmList =
+      importMode === 'merge' && lmList.length > 0
+        ? mergeLingkupMateriLists(lmList, importResult.lingkupMateriList)
+        : importResult.lingkupMateriList.map((lm) => ({
+            ...lm,
+            tujuanPembelajaran: lm.tujuanPembelajaran.map((tp) => ({ ...tp })),
+          }));
+
+    const finalCatatan = importResult.asasCatatan || (importMode === 'merge' ? asasCatatan : '');
+
+    const nextExpanded: Record<number, boolean> = {};
+    finalLmList.forEach((lm, idx) => {
+      nextExpanded[lm.lmNumber] = idx < 4;
+    });
+
+    if (autoSaveImport) {
+      setApplyingImport(true);
+      try {
+        await saveCompetencyMapping({
+          rombelId: currentClass.rombelId,
+          rombelNama: currentClass.rombelNama,
+          tingkat: currentClass.tingkat,
+          subjectId: currentSubject.id,
+          tahunPelajaran: schoolProfile?.tahunPelajaran || '2026/2027',
+          semester: selectedSemester,
+          lingkupMateriList: finalLmList,
+          asasCatatan: finalCatatan,
+          asasSyncedAt: new Date().toLocaleString('id-ID'),
+          guruMapelNama: guruMapelNama.trim(),
+          guruMapelNbm: guruMapelNbm.trim(),
+        });
+        setLmList(finalLmList);
+        setAsasCatatan(finalCatatan);
+        setExpandedLms(nextExpanded);
+        setIsDirty(false);
+        setImportModalOpen(false);
+        setImportFileName('');
+        setImportResult(null);
+      } finally {
+        setApplyingImport(false);
+      }
+    } else {
+      setLmList(finalLmList);
+      setAsasCatatan(finalCatatan);
+      setExpandedLms(nextExpanded);
+      setIsDirty(true);
+      setImportModalOpen(false);
+      setImportFileName('');
+      setImportResult(null);
+      pushToast(
+        'info',
+        `Hasil impor (${finalLmList.length} LM) diterapkan ke editor. Klik "Simpan Perubahan" untuk menyimpan ke database.`
+      );
+    }
   };
 
   const currentKktp = useMemo(() => {
@@ -599,6 +806,31 @@ export const PemetaanKompetensiModule: React.FC = () => {
     });
   }, [availableSubjects, competencyMappings, currentClass, selectedSemester]);
 
+  const hasAnyClassMapping = useMemo(
+    () => classSubjectOverview.some((item) => item.lmCount > 0),
+    [classSubjectOverview]
+  );
+
+  const handleExportAllClassExcel = () => {
+    if (!currentClass || availableSubjects.length === 0) return;
+    const mappingsBySubjectId = new Map<string, CompetencyMapping>();
+    classSubjectOverview.forEach(({ subj, mapping }) => {
+      if (mapping) mappingsBySubjectId.set(subj.id, mapping);
+    });
+    exportClassCompetencyMappingsExcel({
+      rombelNama: currentClass.rombelNama,
+      tingkat: currentClass.tingkat,
+      tahunPelajaran: schoolProfile?.tahunPelajaran || '2026/2027',
+      semester: selectedSemester,
+      subjects: availableSubjects,
+      mappingsBySubjectId,
+    });
+    pushToast(
+      'success',
+      `Rekap pemetaan SLM & ASAS semua mapel ${currentClass.rombelNama} berhasil diekspor ke Excel.`
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -612,7 +844,46 @@ export const PemetaanKompetensiModule: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportFileSelected}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={handleDownloadTemplate}
+            disabled={!currentSubject || !currentClass}
+            title="Unduh template Excel Pemetaan SLM & ASAS"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-lg disabled:opacity-50 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-navy-700 dark:text-navy-300" />
+            Template
+          </button>
+
+          <button
+            type="button"
+            onClick={openImportModal}
+            disabled={!currentSubject || !currentClass}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-navy-800 dark:text-navy-200 bg-navy-50 dark:bg-navy-900/40 border border-navy-200 dark:border-navy-700 hover:bg-navy-100 dark:hover:bg-navy-800/60 rounded-lg disabled:opacity-50 whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Impor Excel
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={!currentSubject || lmList.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-lg disabled:opacity-50 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Ekspor Excel
+          </button>
+
           <div className="inline-flex items-center border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 overflow-hidden">
             <select
               value={pdfPaperSize}
@@ -633,16 +904,6 @@ export const PemetaanKompetensiModule: React.FC = () => {
               Cetak {subTab.toUpperCase()} PDF
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            disabled={!currentSubject || lmList.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-lg disabled:opacity-50 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Ekspor Excel
-          </button>
 
           <button
             type="button"
@@ -965,6 +1226,14 @@ export const PemetaanKompetensiModule: React.FC = () => {
                       <Sparkles className="w-4 h-4" />
                       Muat Contoh Pemetaan
                     </button>
+                    <button
+                      type="button"
+                      onClick={openImportModal}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 rounded-lg"
+                    >
+                      <Upload className="w-4 h-4" />
+                      Impor dari Excel
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -1223,13 +1492,23 @@ export const PemetaanKompetensiModule: React.FC = () => {
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
                     Isi terlebih dahulu Lingkup Materi (LM 1–10) dan Tujuan Pembelajaran (TP 1–12) pada tab Pemetaan SLM agar otomatis muncul untuk dipilih pada ASAS.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('slm')}
-                    className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-navy-800 dark:bg-navy-600 hover:bg-navy-900 dark:hover:bg-navy-500 rounded-lg"
-                  >
-                    Buka Pemetaan SLM
-                  </button>
+                  <div className="mt-4 flex items-center justify-center gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('slm')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-navy-800 dark:bg-navy-600 hover:bg-navy-900 dark:hover:bg-navy-500 rounded-lg"
+                    >
+                      Buka Pemetaan SLM
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openImportModal}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-navy-800 dark:text-navy-300 bg-white dark:bg-slate-900 border border-navy-300 dark:border-navy-700 hover:bg-navy-50 dark:hover:bg-navy-900/40 rounded-lg"
+                    >
+                      <Upload className="w-4 h-4" />
+                      Impor dari Excel
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1484,7 +1763,7 @@ export const PemetaanKompetensiModule: React.FC = () => {
       {/* Overview Matrix: Status Pemetaan Seluruh Mapel di Kelas Terpilih */}
       {currentClass && availableSubjects.length > 0 && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Rekap Kelengkapan Pemetaan — {currentClass.rombelNama} (Semester {selectedSemester})
@@ -1493,6 +1772,21 @@ export const PemetaanKompetensiModule: React.FC = () => {
                 Pantau progres pemetaan SLM dan sinkronisasi ASAS pada setiap mata pelajaran aktif di kelas ini.
               </p>
             </div>
+
+            <button
+              type="button"
+              onClick={handleExportAllClassExcel}
+              disabled={!hasAnyClassMapping}
+              title={
+                hasAnyClassMapping
+                  ? 'Ekspor seluruh pemetaan SLM & ASAS untuk semua mapel di kelas ini dalam satu file Excel'
+                  : 'Belum ada pemetaan tersimpan pada kelas ini'
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-navy-800 dark:text-navy-200 bg-navy-50 dark:bg-navy-900/40 border border-navy-200 dark:border-navy-700 hover:bg-navy-100 dark:hover:bg-navy-800/60 rounded-lg disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Ekspor Semua Mapel (.xlsx)
+            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -1558,6 +1852,405 @@ export const PemetaanKompetensiModule: React.FC = () => {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL IMPOR PEMETAAN SLM & ASAS (EXCEL / CSV)                     */}
+      {/* ================================================================= */}
+      {importModalOpen && currentClass && currentSubject && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="import-competency-title"
+        >
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 bg-slate-50/80 dark:bg-slate-800/60">
+              <div>
+                <h2
+                  id="import-competency-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
+                >
+                  <FileSpreadsheet className="w-5 h-5 text-navy-700 dark:text-navy-300" />
+                  Impor Pemetaan SLM & ASAS (Excel / CSV)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Target: <span className="font-semibold text-slate-800 dark:text-slate-200">{currentClass.rombelNama}</span> ·{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">{currentSubject.namaMapel}</span> · Semester{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">{selectedSemester}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeImportModal}
+                disabled={applyingImport}
+                aria-label="Tutup modal impor"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              {/* Step 1: File Picker & Template Download */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    {importFileName ? 'Berkas Terpilih' : 'Unggah Berkas Pemetaan (.xlsx, .xls, .csv)'}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {importFileName
+                      ? `${importFileName}${
+                          importResult?.sourceSheetName
+                            ? ` · Sheet "${importResult.sourceSheetName}"`
+                            : ''
+                        }`
+                      : 'Gunakan Template Excel IAS atau file hasil Ekspor Excel Pemetaan SLM & ASAS.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleDownloadTemplate}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Unduh Template (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={importParsing || applyingImport}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-navy-800 dark:bg-navy-600 hover:bg-navy-900 dark:hover:bg-navy-500 rounded-lg disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {importFileName ? 'Ganti File' : 'Pilih File Excel / CSV'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Parsing Indicator */}
+              {importParsing && (
+                <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
+                  Membaca struktur Lingkup Materi & Tujuan Pembelajaran dari berkas...
+                </div>
+              )}
+
+              {/* Format Guide when no file selected yet */}
+              {!importParsing && !importResult && (
+                <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">
+                    Format Kolom yang Didukung Otomatis:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">LM</span> &{' '}
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">Judul Lingkup Materi</span>
+                      <p className="mt-0.5 text-[11px]">
+                        Nomor LM 1–10 (mis. &quot;LM 1&quot; atau &quot;1&quot;). Judul cukup diisi pada baris pertama tiap LM.
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">TP</span>,{' '}
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">Kode TP</span> &{' '}
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">Rincian TP</span>
+                      <p className="mt-0.5 text-[11px]">
+                        Nomor TP 1–12 per LM. Jika kosong, sistem otomatis memberi kode LMx.TPy berurutan.
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">Diujikan di ASAS</span>
+                      <p className="mt-0.5 text-[11px]">
+                        Isi &quot;Ya&quot; (atau 1 / True / ✓) agar otomatis tercentang di Pemetaan ASAS, atau &quot;Tidak&quot;.
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
+                      <span className="font-mono font-semibold text-navy-800 dark:text-navy-300">Sheet Info_Catatan</span>
+                      <p className="mt-0.5 text-[11px]">
+                        Baris &quot;Catatan ASAS&quot; dari template atau hasil ekspor Excel akan ikut diimpor otomatis.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Parsed Preview */}
+              {!importParsing && importResult && (
+                <div className="space-y-4">
+                  {/* Summary Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Lingkup Materi</div>
+                      <div className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+                        {importResult.totalLm} <span className="text-xs font-normal text-slate-400">/ {MAX_LM} LM</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Tujuan Pembelajaran</div>
+                      <div className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+                        {importResult.totalTp} <span className="text-xs font-normal text-slate-400">TP</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-navy-200 dark:border-navy-800 bg-navy-50/60 dark:bg-navy-900/30">
+                      <div className="text-[11px] text-navy-700 dark:text-navy-300">Masuk Kisi-Kisi ASAS</div>
+                      <div className="text-lg font-bold font-mono text-navy-800 dark:text-navy-200 tabular-nums mt-0.5">
+                        {importResult.asasTpCount} <span className="text-xs font-normal text-navy-600/80 dark:text-navy-400">TP</span>
+                      </div>
+                    </div>
+                    <div
+                      className={`p-3 rounded-lg border ${
+                        importResult.errors.length > 0
+                          ? 'border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30'
+                          : importResult.warnings.length > 0
+                          ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50'
+                      }`}
+                    >
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Validasi Baris</div>
+                      <div className="text-lg font-bold font-mono tabular-nums mt-0.5 text-slate-900 dark:text-slate-100">
+                        {importResult.errors.length > 0
+                          ? `${importResult.errors.length} Galat`
+                          : importResult.warnings.length > 0
+                          ? `${importResult.warnings.length} Catatan`
+                          : 'Valid'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Errors */}
+                  {importResult.errors.length > 0 && (
+                    <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 space-y-1">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        Berkas Tidak Dapat Diimpor
+                      </div>
+                      <ul className="list-disc pl-5 space-y-0.5">
+                        {importResult.errors.map((err, idx) => (
+                          <li key={idx}>
+                            Baris {err.rowNumber}: {err.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Warnings */}
+                  {importResult.warnings.length > 0 && (
+                    <div className="p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        Penyesuaian Otomatis ({importResult.warnings.length} baris)
+                      </div>
+                      <ul className="list-disc pl-5 space-y-0.5 max-h-24 overflow-y-auto">
+                        {importResult.warnings.map((w, idx) => (
+                          <li key={idx}>
+                            Baris {w.rowNumber}: {w.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Import Mode & Save Options */}
+                  {importResult.lingkupMateriList.length > 0 && (
+                    <>
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
+                        <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                          Mode Penerapan Impor
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <label
+                            className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                              importMode === 'replace'
+                                ? 'border-navy-700 dark:border-navy-400 bg-navy-50/70 dark:bg-navy-900/40'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="competencyImportMode"
+                              checked={importMode === 'replace'}
+                              onChange={() => setImportMode('replace')}
+                              className="mt-0.5 text-navy-700 focus:ring-navy-600"
+                            />
+                            <div>
+                              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                Ganti Pemetaan Saat Ini
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                Mengganti seluruh LM & TP pada mapel ini dengan isi file Excel.
+                              </div>
+                            </div>
+                          </label>
+
+                          <label
+                            className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                              importMode === 'merge'
+                                ? 'border-navy-700 dark:border-navy-400 bg-navy-50/70 dark:bg-navy-900/40'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="competencyImportMode"
+                              checked={importMode === 'merge'}
+                              onChange={() => setImportMode('merge')}
+                              className="mt-0.5 text-navy-700 focus:ring-navy-600"
+                            />
+                            <div>
+                              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                Gabungkan dengan Data Saat Ini
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                Menambahkan LM/TP baru dan memperbarui nomor LM/TP yang sama.
+                              </div>
+                            </div>
+                          </label>
+                        </div>
+
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+                          <input
+                            type="checkbox"
+                            checked={autoSaveImport}
+                            onChange={(e) => setAutoSaveImport(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-navy-700 focus:ring-navy-600"
+                          />
+                          <span>Langsung simpan ke database setelah impor diterapkan</span>
+                        </label>
+                      </div>
+
+                      {/* Extracted Catatan ASAS */}
+                      {importResult.asasCatatan && (
+                        <div className="p-3 rounded-lg border border-navy-200 dark:border-navy-800 bg-navy-50/50 dark:bg-navy-900/30 text-xs">
+                          <span className="font-semibold text-navy-800 dark:text-navy-300">
+                            Catatan ASAS terdeteksi:{' '}
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-300">
+                            {importResult.asasCatatan}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Preview Table */}
+                      <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                          <span>Pratinjau Data Pemetaan SLM & ASAS</span>
+                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            {importResult.totalLm} LM · {importResult.totalTp} TP
+                          </span>
+                        </div>
+                        <div className="max-h-64 overflow-y-auto overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                              <tr>
+                                <th className="py-2 px-3 w-16">LM</th>
+                                <th className="py-2 px-3 w-48">Judul Lingkup Materi</th>
+                                <th className="py-2 px-3 w-24">Kode TP</th>
+                                <th className="py-2 px-3">Rincian Tujuan Pembelajaran</th>
+                                <th className="py-2 px-3 w-20 text-center">ASAS</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {importResult.lingkupMateriList.flatMap((lm) =>
+                                lm.tujuanPembelajaran.length === 0
+                                  ? [
+                                      <tr key={`lm-${lm.lmNumber}`} className="bg-white dark:bg-slate-900">
+                                        <td className="py-2 px-3 font-mono font-bold text-navy-800 dark:text-navy-300 align-top">
+                                          LM {lm.lmNumber}
+                                        </td>
+                                        <td className="py-2 px-3 font-medium text-slate-800 dark:text-slate-200 align-top">
+                                          {lm.judulLm}
+                                        </td>
+                                        <td className="py-2 px-3 font-mono text-slate-400 align-top">-</td>
+                                        <td className="py-2 px-3 italic text-slate-400 align-top">
+                                          (Tanpa rincian TP)
+                                        </td>
+                                        <td className="py-2 px-3 text-center align-top">
+                                          {lm.includedInAsas ? (
+                                            <span className="inline-block px-2 py-0.5 rounded bg-navy-100 dark:bg-navy-900/60 text-navy-800 dark:text-navy-200 font-semibold text-[11px]">
+                                              Ya
+                                            </span>
+                                          ) : (
+                                            <span className="text-slate-400 text-[11px]">SLM</span>
+                                          )}
+                                        </td>
+                                      </tr>,
+                                    ]
+                                  : lm.tujuanPembelajaran.map((tp, idx) => (
+                                      <tr
+                                        key={`lm-${lm.lmNumber}-tp-${tp.tpNumber}`}
+                                        className="bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                                      >
+                                        <td className="py-2 px-3 font-mono font-bold text-navy-800 dark:text-navy-300 align-top whitespace-nowrap">
+                                          {idx === 0 ? `LM ${lm.lmNumber}` : ''}
+                                        </td>
+                                        <td className="py-2 px-3 font-medium text-slate-800 dark:text-slate-200 align-top">
+                                          {idx === 0 ? lm.judulLm : ''}
+                                        </td>
+                                        <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300 align-top whitespace-nowrap">
+                                          {tp.kodeTp || `LM${lm.lmNumber}.TP${tp.tpNumber}`}
+                                        </td>
+                                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300 align-top">
+                                          {tp.deskripsi || (
+                                            <span className="italic text-slate-400">(Kosong)</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2 px-3 text-center align-top">
+                                          {tp.includedInAsas ? (
+                                            <span className="inline-block px-2 py-0.5 rounded bg-navy-100 dark:bg-navy-900/60 text-navy-800 dark:text-navy-200 font-semibold text-[11px]">
+                                              Ya
+                                            </span>
+                                          ) : (
+                                            <span className="text-slate-400 text-[11px]">SLM</span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={closeImportModal}
+                disabled={applyingImport}
+                className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyImport}
+                disabled={
+                  applyingImport ||
+                  importParsing ||
+                  !importResult ||
+                  importResult.lingkupMateriList.length === 0
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-navy-800 dark:bg-navy-600 hover:bg-navy-900 dark:hover:bg-navy-500 rounded-lg disabled:opacity-50"
+              >
+                <Check className="w-4 h-4" />
+                {applyingImport
+                  ? 'Menyimpan Impor...'
+                  : autoSaveImport
+                  ? 'Terapkan & Simpan'
+                  : 'Terapkan ke Editor'}
+              </button>
+            </div>
           </div>
         </div>
       )}
