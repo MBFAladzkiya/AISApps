@@ -660,7 +660,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
 
           <div className="bg-white text-[#0f152a] border border-slate-300 rounded shadow-md px-5 py-6 sm:px-8 sm:py-7 min-h-[540px] flex flex-col justify-between overflow-x-auto">
             <div
-              className="min-w-[540px]"
+              className={orientation === 'landscape' ? 'min-w-[660px]' : 'min-w-[560px]'}
               style={{ fontFamily: '"Times New Roman", Times, serif' }}
             >
               {/* Official Vector Kop Surat matching Profil_Sekolah_A4_86130973.pdf */}
@@ -714,7 +714,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                         ].map((h) => (
                           <th
                             key={h}
-                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center whitespace-nowrap"
+                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
                           >
                             {h}
                           </th>
@@ -761,7 +761,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                             <td className="border border-[#95b3d7] px-1 py-1.5 text-center font-bold">
                               {r.nilaiAkhir ?? '-'}
                             </td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-left font-bold whitespace-nowrap">
+                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-left font-bold leading-snug">
                               {r.status}
                             </td>
                             <td className="border border-[#95b3d7] px-1.5 py-1.5 text-left text-[8.3px] leading-snug text-emerald-900">
@@ -817,7 +817,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                         ].map((h) => (
                           <th
                             key={h}
-                            className="border border-[#c0504d] px-1.5 py-1.5 font-bold text-center whitespace-nowrap"
+                            className="border border-[#c0504d] px-1.5 py-1.5 font-bold text-center leading-tight"
                           >
                             {h}
                           </th>
@@ -961,7 +961,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                         ].map((h) => (
                           <th
                             key={h}
-                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center whitespace-nowrap"
+                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
                           >
                             {h}
                           </th>
@@ -1052,7 +1052,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                         ].map((h) => (
                           <th
                             key={h}
-                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center whitespace-nowrap"
+                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
                           >
                             {h}
                           </th>
@@ -1147,7 +1147,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                           (h) => (
                             <th
                               key={h}
-                              className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center whitespace-nowrap"
+                              className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
                             >
                               {h}
                             </th>
@@ -1207,7 +1207,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                         ].map((h) => (
                           <th
                             key={h}
-                            className="border border-[#c0504d] px-1.5 py-1.5 font-bold text-center whitespace-nowrap"
+                            className="border border-[#c0504d] px-1.5 py-1.5 font-bold text-center leading-tight"
                           >
                             {h}
                           </th>
@@ -1365,7 +1365,9 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
 
             {/* Footer matching Profil_Sekolah_A4_86130973.pdf (Arial 7.6pt + thin rule) */}
             <div
-              className="mt-8 pt-2 border-t border-[#d2dce8] flex items-center justify-between text-[9.5px] text-[#627489] min-w-[540px]"
+              className={`mt-8 pt-2 border-t border-[#d2dce8] flex items-center justify-between text-[9.5px] text-[#627489] ${
+                orientation === 'landscape' ? 'min-w-[660px]' : 'min-w-[560px]'
+              }`}
               style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
             >
               <span>IAS (Integrated Assessment System) • Format Kertas {paperSize}</span>

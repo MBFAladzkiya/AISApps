@@ -153,7 +153,9 @@ function drawSignatureImageInPdf(
   doc: jsPDF,
   asset: SignatureAssetConfig | null | undefined,
   centerX: number,
-  centerY: number
+  centerY: number,
+  maxWidthMm = 48,
+  maxHeightMm = 18.5
 ): void {
   if (!asset || !asset.imageDataUrl || !asset.imageDataUrl.startsWith('data:image/')) return;
   try {
@@ -162,16 +164,21 @@ function drawSignatureImageInPdf(
     const natH = props.height || 120;
     const ratio = natH / natW;
 
-    let drawW = Math.max(12, Math.min(60, Number(asset.widthMm) || 32));
+    let drawW = Math.max(12, Math.min(maxWidthMm, Number(asset.widthMm) || 32));
     let drawH = drawW * ratio;
-    const maxH = 22;
-    if (drawH > maxH) {
-      drawH = maxH;
+    if (drawH > maxHeightMm) {
+      drawH = maxHeightMm;
       drawW = drawH / Math.max(0.05, ratio);
     }
+    if (drawW > maxWidthMm) {
+      drawW = maxWidthMm;
+      drawH = drawW * ratio;
+    }
 
-    const x = centerX - drawW / 2 + (Number(asset.offsetXMm) || 0);
-    const y = centerY - drawH / 2 + (Number(asset.offsetYMm) || 0);
+    const clampedOffX = Math.max(-8, Math.min(8, Number(asset.offsetXMm) || 0));
+    const clampedOffY = Math.max(-3.5, Math.min(3.5, Number(asset.offsetYMm) || 0));
+    const x = centerX - drawW / 2 + clampedOffX;
+    const y = centerY - drawH / 2 + clampedOffY;
     const imgFormat = asset.imageDataUrl.includes('image/jpeg') ? 'JPEG' : 'PNG';
     doc.addImage(asset.imageDataUrl, imgFormat, x, y, drawW, drawH);
   } catch {
@@ -183,7 +190,8 @@ function drawStampImageInPdf(
   doc: jsPDF,
   stamp: StampAssetConfig | null | undefined,
   centerX: number,
-  centerY: number
+  centerY: number,
+  maxSizeMm = 32
 ): void {
   if (!stamp || !stamp.enabled || !stamp.imageDataUrl || !stamp.imageDataUrl.startsWith('data:image/')) {
     return;
@@ -194,12 +202,18 @@ function drawStampImageInPdf(
     const natH = props.height || 240;
     const ratio = natH / natW;
 
-    const drawW = Math.max(15, Math.min(55, Number(stamp.sizeMm) || 30));
-    const drawH = drawW * ratio;
-    const x = centerX - drawW / 2 + (Number(stamp.offsetXMm) || 0);
-    const y = centerY - drawH / 2 + (Number(stamp.offsetYMm) || 0);
+    let drawW = Math.max(15, Math.min(maxSizeMm, Number(stamp.sizeMm) || 28));
+    let drawH = drawW * ratio;
+    if (drawH > maxSizeMm) {
+      drawH = maxSizeMm;
+      drawW = drawH / Math.max(0.05, ratio);
+    }
+    const clampedOffX = Math.max(-12, Math.min(12, Number(stamp.offsetXMm) || 0));
+    const clampedOffY = Math.max(-5, Math.min(5, Number(stamp.offsetYMm) || 0));
+    const x = centerX - drawW / 2 + clampedOffX;
+    const y = centerY - drawH / 2 + clampedOffY;
     const imgFormat = stamp.imageDataUrl.includes('image/jpeg') ? 'JPEG' : 'PNG';
-    const opacity = Math.max(0.1, Math.min(1, Number(stamp.opacity) || 0.78));
+    const opacity = Math.max(0.1, Math.min(0.85, Number(stamp.opacity) || 0.72));
 
     doc.saveGraphicsState();
     doc.setGState(new GState({ opacity }));
@@ -208,9 +222,11 @@ function drawStampImageInPdf(
   } catch {
     // Fallback without GState if environment fails graphics state
     try {
-      const drawW = Math.max(15, Math.min(55, Number(stamp.sizeMm) || 30));
-      const x = centerX - drawW / 2 + (Number(stamp.offsetXMm) || 0);
-      const y = centerY - drawW / 2 + (Number(stamp.offsetYMm) || 0);
+      const drawW = Math.max(15, Math.min(maxSizeMm, Number(stamp.sizeMm) || 28));
+      const clampedOffX = Math.max(-12, Math.min(12, Number(stamp.offsetXMm) || 0));
+      const clampedOffY = Math.max(-5, Math.min(5, Number(stamp.offsetYMm) || 0));
+      const x = centerX - drawW / 2 + clampedOffX;
+      const y = centerY - drawW / 2 + clampedOffY;
       doc.addImage(stamp.imageDataUrl, 'PNG', x, y, drawW, drawW);
     } catch {
       // Ignore unrenderable stamp
@@ -220,7 +236,18 @@ function drawStampImageInPdf(
 
 const PDF_MARGIN_X = 12;
 const PDF_MARGIN_TOP = 14;
-const PDF_MARGIN_BOTTOM = 16;
+const PDF_MARGIN_BOTTOM = 18;
+
+function createPdfDoc(paperSize: PaperSize, orientation: PaperOrientation): jsPDF {
+  const format = getPaperDimensionsMm(paperSize);
+  const doc = new jsPDF({
+    orientation,
+    unit: 'mm',
+    format,
+  });
+  doc.setLineHeightFactor(1.2);
+  return doc;
+}
 
 function getTableMargin() {
   return {
@@ -244,20 +271,141 @@ function cleanPdfText(value: unknown): string {
   return String(value)
     .replace(/\u00A0/g, ' ')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[Σ∑]/g, 'Jml')
     .replace(/→/g, '->')
     .replace(/←/g, '<-')
     .replace(/≥/g, '>=')
     .replace(/≤/g, '<=')
     .replace(/≠/g, '!=')
+    .replace(/≈/g, '~')
     .replace(/Δ/g, 'Delta')
     .replace(/↑/g, 'T:')
     .replace(/↓/g, 'R:')
     .replace(/[✓✔]/g, 'Ya')
-    .replace(/[✗✘]/g, 'Tidak');
+    .replace(/[✗✘]/g, 'Tidak')
+    .replace(/÷/g, '/')
+    // Replace any remaining character outside WinAnsiEncoding (preserves Latin-1 + • – — ‘ ’ “ ” …)
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026]/g, '');
 }
 
 function cleanTableRows(rows: (string | number)[][]): string[][] {
   return rows.map((row) => row.map((cell) => cleanPdfText(cell)));
+}
+
+/**
+ * Splits a single unbroken token that exceeds maxWidthMm into clean chunks
+ * preferring punctuation boundaries (/, -, _, ., @, ,) before character-level splits.
+ */
+function breakOverwideToken(doc: jsPDF, token: string, maxWidthMm: number): string[] {
+  if (!token || doc.getTextWidth(token) <= maxWidthMm) return [token];
+
+  // Try splitting after natural delimiters first
+  const segments = token.split(/(?<=[/\-_.,@])/g).filter(Boolean);
+  const out: string[] = [];
+  let current = '';
+
+  const flushCharByChar = (piece: string) => {
+    let buf = '';
+    for (const ch of piece) {
+      if (buf && doc.getTextWidth(buf + ch) > maxWidthMm) {
+        out.push(buf);
+        buf = ch;
+      } else {
+        buf += ch;
+      }
+    }
+    if (buf) out.push(buf);
+  };
+
+  for (const seg of segments) {
+    if (!current) {
+      if (doc.getTextWidth(seg) <= maxWidthMm) {
+        current = seg;
+      } else {
+        flushCharByChar(seg);
+      }
+    } else if (doc.getTextWidth(current + seg) <= maxWidthMm) {
+      current += seg;
+    } else {
+      out.push(current);
+      if (doc.getTextWidth(seg) <= maxWidthMm) {
+        current = seg;
+      } else {
+        current = '';
+        flushCharByChar(seg);
+      }
+    }
+  }
+  if (current) out.push(current);
+  return out.length > 0 ? out : [token];
+}
+
+/**
+ * Ensures NO single unbroken token inside any line exceeds maxWidthMm,
+ * preventing jspdf-autotable from bleeding text across column borders.
+ */
+function wrapTextLinesSafely(doc: jsPDF, lines: string[], maxWidthMm: number): string[] {
+  const safeMaxW = Math.max(3.0, maxWidthMm);
+  const result: string[] = [];
+
+  for (const rawLine of lines) {
+    const line = String(rawLine ?? '');
+    if (!line.trim()) {
+      result.push(line);
+      continue;
+    }
+    // Break any token wider than safeMaxW while preserving normal spaces
+    const words = line.split(/(\s+)/);
+    const rebuiltWords: string[] = [];
+    for (const part of words) {
+      if (!part || /^\s+$/.test(part)) {
+        rebuiltWords.push(part);
+      } else if (doc.getTextWidth(part) > safeMaxW) {
+        rebuiltWords.push(breakOverwideToken(doc, part, safeMaxW).join(' '));
+      } else {
+        rebuiltWords.push(part);
+      }
+    }
+    const normalized = rebuiltWords.join('');
+    const wrapped = doc.splitTextToSize(normalized, safeMaxW) as string[];
+    if (wrapped.length === 0) {
+      result.push('');
+    } else {
+      // Double-check every produced line just in case
+      for (const wLine of wrapped) {
+        if (doc.getTextWidth(wLine) > safeMaxW + 0.2) {
+          result.push(...breakOverwideToken(doc, wLine, safeMaxW));
+        } else {
+          result.push(wLine);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+function resolveHorizontalPadding(
+  cellPadding: unknown
+): { left: number; right: number } {
+  if (typeof cellPadding === 'number') {
+    return { left: cellPadding, right: cellPadding };
+  }
+  if (Array.isArray(cellPadding)) {
+    if (cellPadding.length === 2) {
+      const h = Number(cellPadding[1]) || 0;
+      return { left: h, right: h };
+    }
+    if (cellPadding.length >= 4) {
+      return { left: Number(cellPadding[3]) || 0, right: Number(cellPadding[1]) || 0 };
+    }
+  }
+  if (cellPadding && typeof cellPadding === 'object') {
+    const p = cellPadding as { left?: number; right?: number; horizontal?: number };
+    const left = p.left ?? p.horizontal ?? 1.2;
+    const right = p.right ?? p.horizontal ?? 1.2;
+    return { left, right };
+  }
+  return { left: 1.2, right: 1.2 };
 }
 
 interface PdfColSpec {
@@ -282,7 +430,6 @@ function buildBalancedColumnStyles(
 
   let fixedSum = 0;
   let flexMinSum = 0;
-  let totalWeight = 0;
 
   specs.forEach((s, i) => {
     if (s.fixed !== undefined) {
@@ -293,7 +440,6 @@ function buildBalancedColumnStyles(
       const minW = s.min ?? 8;
       widths[i] = minW;
       flexMinSum += minW;
-      totalWeight += s.weight ?? 1;
     }
   });
 
@@ -302,7 +448,7 @@ function buildBalancedColumnStyles(
     const rawSum = fixedSum + flexMinSum;
     const scale = totalWidth / Math.max(1, rawSum);
     for (let i = 0; i < n; i++) {
-      widths[i] = Math.max(5.5, widths[i] * scale);
+      widths[i] = Math.max(6.0, widths[i] * scale);
     }
     const postSum = widths.reduce((a, b) => a + b, 0);
     if (Math.abs(postSum - totalWidth) > 0.05) {
@@ -360,7 +506,7 @@ function buildBalancedColumnStyles(
         }
       }
       if (targetIdx === -1) targetIdx = n - 1;
-      widths[targetIdx] = Math.max(5.5, widths[targetIdx] + delta);
+      widths[targetIdx] = Math.max(6.0, widths[targetIdx] + delta);
     }
   }
 
@@ -379,6 +525,92 @@ function buildBalancedColumnStyles(
   return result;
 }
 
+type AutoTableOptions = Parameters<typeof autoTable>[1];
+
+/**
+ * Unified overlap-proof table renderer used by ALL reports in pdfService.ts.
+ * Guarantees that:
+ * 1) Total table width equals printable content width cleanly.
+ * 2) Narrow headers/codes auto-fit cleanly without mid-word breaks whenever possible.
+ * 3) Any long unbroken string (NISN, phone, email, URL, code) wraps strictly inside its cell border.
+ */
+function renderBalancedTable(
+  doc: jsPDF,
+  options: AutoTableOptions & {
+    colSpecs: PdfColSpec[];
+    tableWidth: number;
+  }
+): void {
+  const { colSpecs, tableWidth, didParseCell: userDidParseCell, ...rest } = options;
+  const columnStyles = buildBalancedColumnStyles(tableWidth, colSpecs);
+  const colWidths = colSpecs.map((_, idx) => Number(columnStyles[idx]?.cellWidth) || 12);
+
+  autoTable(doc, {
+    ...rest,
+    tableWidth,
+    columnStyles,
+    didParseCell: (data) => {
+      if (userDidParseCell) {
+        userDidParseCell(data);
+      }
+
+      const colIdx = data.column.index;
+      const colSpan = Math.max(1, data.cell.colSpan || 1);
+      let cellColW = 0;
+      for (let k = 0; k < colSpan; k++) {
+        cellColW += colWidths[colIdx + k] ?? 12;
+      }
+
+      const { left: padL, right: padR } = resolveHorizontalPadding(data.cell.styles.cellPadding);
+      // Reserve 0.75mm inner safety margin for border stroke & font kerning
+      const availW = Math.max(3.5, cellColW - padL - padR - 0.75);
+
+      const rawLines = (Array.isArray(data.cell.text)
+        ? data.cell.text.map((t) => cleanPdfText(t))
+        : [cleanPdfText(data.cell.text)]);
+      data.cell.text = rawLines;
+
+      if (rawLines.every((l) => !l.trim())) return;
+
+      const fontFamily = data.cell.styles.font || 'times';
+      const fontStyle = data.cell.styles.fontStyle || (data.section === 'head' ? 'bold' : 'normal');
+      const baseFontSize = Number(data.cell.styles.fontSize) || 7.5;
+
+      doc.setFont(fontFamily, fontStyle);
+      doc.setFontSize(baseFontSize);
+
+      // Measure widest single unbroken token across all lines
+      let maxTokenW = 0;
+      for (const line of rawLines) {
+        const tokens = line.split(/\s+/).filter(Boolean);
+        for (const tok of tokens) {
+          const w = doc.getTextWidth(tok);
+          if (w > maxTokenW) maxTokenW = w;
+        }
+      }
+
+      if (maxTokenW > availW) {
+        const minAllowedFont =
+          data.section === 'head'
+            ? Math.max(4.8, baseFontSize - 1.5)
+            : Math.max(5.0, baseFontSize - 1.2);
+        const targetFont = Math.floor(baseFontSize * (availW / maxTokenW) * 0.96 * 10) / 10;
+
+        if (targetFont >= minAllowedFont) {
+          // Slightly shrink ONLY this cell so the token fits cleanly on one line
+          data.cell.styles.fontSize = targetFont;
+          doc.setFontSize(targetFont);
+        } else {
+          // Shrink to floor and wrap overwide tokens strictly inside availW
+          data.cell.styles.fontSize = minAllowedFont;
+          doc.setFontSize(minAllowedFont);
+          data.cell.text = wrapTextLinesSafely(doc, rawLines, availW);
+        }
+      }
+    },
+  });
+}
+
 function ensureSpace(doc: jsPDF, currentY: number, requiredMm: number): number {
   const pageHeight = doc.internal.pageSize.getHeight();
   if (currentY + requiredMm > pageHeight - PDF_MARGIN_BOTTOM) {
@@ -392,7 +624,7 @@ function drawSectionHeading(
   doc: jsPDF,
   title: string,
   startY: number,
-  minFollowingMm = 28
+  minFollowingMm = 30
 ): number {
   const y = ensureSpace(doc, startY, minFollowingMm);
   const contentWidth = getContentWidth(doc);
@@ -400,10 +632,11 @@ function drawSectionHeading(
   doc.setFontSize(10);
   doc.setTextColor(...PDF_THEME.textDark);
   const lines = doc.splitTextToSize(cleanPdfText(title), contentWidth) as string[];
+  const lineH = 4.8;
   lines.forEach((line, idx) => {
-    doc.text(line, PDF_MARGIN_X, y + idx * 4.4);
+    doc.text(line, PDF_MARGIN_X, y + idx * lineH);
   });
-  return y + lines.length * 4.4 + 2.0;
+  return y + lines.length * lineH + 2.2;
 }
 
 function drawNoteLines(
@@ -415,19 +648,19 @@ function drawNoteLines(
   let y = startY;
   for (const p of paragraphs) {
     const fontSize = p.fontSize ?? 8.2;
-    const lineH = fontSize * 0.48;
+    const lineH = fontSize * 0.5;
     const style = p.bold ? 'bold' : p.italic ? 'italic' : 'normal';
     doc.setFont('times', style);
     doc.setFontSize(fontSize);
     doc.setTextColor(...(p.color ?? PDF_THEME.textMuted));
     const lines = doc.splitTextToSize(cleanPdfText(p.text), contentWidth) as string[];
-    const blockH = lines.length * lineH + 1.2;
+    const blockH = lines.length * lineH + 1.5;
     y = ensureSpace(doc, y, blockH);
     lines.forEach((line) => {
       doc.text(line, PDF_MARGIN_X, y);
       y += lineH;
     });
-    y += 1.0;
+    y += 1.2;
   }
   return y;
 }
@@ -438,9 +671,9 @@ function getPaperDimensionsMm(size: PaperSize): [number, number] {
 }
 
 function getPrimaryTableStyles(fontSize = 8.5, padX?: number, minCellHeight?: number) {
-  const hPad = padX ?? (fontSize <= 6.6 ? 1.2 : fontSize <= 7.6 ? 1.6 : 2.3);
-  const vPad = fontSize <= 6.6 ? 1.7 : fontSize >= 9.5 ? 2.2 : 2.0;
-  const resolvedMinH = minCellHeight ?? (fontSize >= 9.5 ? 7.3 : undefined);
+  const hPad = padX ?? (fontSize <= 6.6 ? 1.1 : fontSize <= 7.6 ? 1.5 : 2.3);
+  const vPad = fontSize <= 6.6 ? 1.8 : fontSize >= 9.5 ? 2.2 : 2.0;
+  const resolvedMinH = minCellHeight ?? (fontSize >= 9.5 ? 7.3 : 0);
   return {
     theme: 'grid' as const,
     showHead: 'everyPage' as const,
@@ -454,8 +687,8 @@ function getPrimaryTableStyles(fontSize = 8.5, padX?: number, minCellHeight?: nu
       valign: 'middle' as const,
       lineColor: PDF_THEME.blueBorder,
       lineWidth: 0.21,
-      minCellHeight: resolvedMinH ? resolvedMinH + 0.4 : undefined,
-      cellPadding: { top: vPad + 0.2, bottom: vPad + 0.2, left: hPad, right: hPad },
+      minCellHeight: resolvedMinH > 0 ? resolvedMinH + 0.4 : 0,
+      cellPadding: { top: vPad + 0.3, bottom: vPad + 0.3, left: hPad, right: hPad },
     },
     // Row 1, 3, 5... = White #FFFFFF; Row 2, 4, 6... = Light Ice Blue #DBE5F2 (exact match to Profil_Sekolah_A4_86130973.pdf)
     bodyStyles: {
@@ -482,8 +715,8 @@ function getPrimaryTableStyles(fontSize = 8.5, padX?: number, minCellHeight?: nu
 }
 
 function getSummaryRedTableStyles(fontSize = 8.5, padX?: number) {
-  const hPad = padX ?? (fontSize <= 7.0 ? 1.4 : 2.0);
-  const vPad = fontSize <= 7.0 ? 1.9 : 2.3;
+  const hPad = padX ?? (fontSize <= 7.0 ? 1.3 : 2.0);
+  const vPad = fontSize <= 7.0 ? 2.0 : 2.3;
   return {
     theme: 'grid' as const,
     showHead: 'everyPage' as const,
@@ -497,7 +730,7 @@ function getSummaryRedTableStyles(fontSize = 8.5, padX?: number) {
       valign: 'middle' as const,
       lineColor: PDF_THEME.redBorder,
       lineWidth: 0.21,
-      cellPadding: { top: vPad + 0.1, bottom: vPad + 0.1, left: hPad, right: hPad },
+      cellPadding: { top: vPad + 0.2, bottom: vPad + 0.2, left: hPad, right: hPad },
     },
     bodyStyles: {
       fillColor: PDF_THEME.white,
@@ -533,8 +766,8 @@ function drawKopSurat(
 
   // Exact vector Kop Surat layout extracted from Profil_Sekolah_A4_86130973.pdf
   const logoDataUrl = resolveLogoDataUrl(school);
-  const logoSize = 32.6;
-  const logoGap = 4.2;
+  const baseLogoSize = 32.6;
+  const baseLogoGap = 4.2;
 
   const line1 = 'MAJELIS PENDIDIKAN DASAR  MENENGAH';
   const line2 = 'DAN PENDIDIKAN NON FORMAL';
@@ -545,27 +778,45 @@ function drawKopSurat(
   const contactEmail = 'sdmbfaladzkiya@gmail.com';
   const contactSuffix = ', web : www.mbfaladzkiya.sch.id';
 
+  // Measure ALL 6 lines at their true font & size so logo & text NEVER collide or clip margins
   doc.setFont('times', 'normal');
   doc.setFontSize(9);
-  const wPrefix = doc.getTextWidth(contactPrefix);
-  const wEmail = doc.getTextWidth(contactEmail);
-  const wSuffix = doc.getTextWidth(contactSuffix);
-  const contactTotalW = wPrefix + wEmail + wSuffix;
+  const baseWPrefix = doc.getTextWidth(contactPrefix);
+  const baseWEmail = doc.getTextWidth(contactEmail);
+  const baseWSuffix = doc.getTextWidth(contactSuffix);
+  const baseContactW = baseWPrefix + baseWEmail + baseWSuffix;
+  const baseW5 = doc.getTextWidth(line5);
 
+  doc.setFont('times', 'normal');
   doc.setFontSize(12);
-  const maxHeaderTextW = Math.max(
-    doc.getTextWidth(line1),
-    doc.getTextWidth(line3),
-    contactTotalW
-  );
+  const baseW1 = doc.getTextWidth(line1);
+  const baseW2 = doc.getTextWidth(line2);
+  const baseW3 = doc.getTextWidth(line3);
 
-  // Center the combined [Logo + Text Block] composition across the page (exact match on A4 Portrait & balanced on Landscape)
+  doc.setFont('times', 'bold');
+  doc.setFontSize(16);
+  const baseW4 = doc.getTextWidth(line4);
+
+  const rawMaxTextW = Math.max(baseW1, baseW2, baseW3, baseW4, baseW5, baseContactW);
+  const rawCombinedW = baseLogoSize + baseLogoGap + rawMaxTextW;
+  const fitScale = rawCombinedW > contentWidth - 1 ? (contentWidth - 1) / rawCombinedW : 1;
+
+  const logoSize = baseLogoSize * fitScale;
+  const logoGap = baseLogoGap * fitScale;
+  const maxHeaderTextW = rawMaxTextW * fitScale;
   const combinedW = logoSize + logoGap + maxHeaderTextW;
-  const blockStartX = Math.max(marginX, (pageWidth - combinedW) / 2);
-  const logoX = isWide ? blockStartX : Math.max(marginX + 6, blockStartX);
+
+  const font12 = 12 * fitScale;
+  const font16 = 16 * fitScale;
+  const font9 = 9 * fitScale;
+
+  // Center the combined [Logo + Text Block] strictly within [marginX, pageWidth - marginX]
+  const centeredStartX = (pageWidth - combinedW) / 2;
+  const maxAllowedStartX = pageWidth - marginX - combinedW;
+  const logoX = Math.max(marginX, Math.min(maxAllowedStartX, centeredStartX));
   const textCenterX = logoX + logoSize + logoGap + maxHeaderTextW / 2;
 
-  const logoY = 8.6;
+  const logoY = 8.6 + (baseLogoSize - logoSize) / 2;
   if (logoDataUrl) {
     try {
       const imgType = logoDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
@@ -578,20 +829,25 @@ function drawKopSurat(
   // Render exact 6-line Times New Roman official Muhammadiyah Wonosobo / SD MBF Al Adzkiya letterhead
   doc.setTextColor(...PDF_THEME.black);
   doc.setFont('times', 'normal');
-  doc.setFontSize(12);
+  doc.setFontSize(font12);
   doc.text(line1, textCenterX, 11.9, { align: 'center' });
   doc.text(line2, textCenterX, 17.5, { align: 'center' });
   doc.text(line3, textCenterX, 23.1, { align: 'center' });
 
   doc.setFont('times', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(font16);
   doc.text(line4, textCenterX, 29.9, { align: 'center' });
 
   doc.setFont('times', 'normal');
-  doc.setFontSize(9);
+  doc.setFontSize(font9);
   doc.text(line5, textCenterX, 35.1, { align: 'center' });
 
   // Line 6: Telepon/ WA + blue underlined email + web
+  const wPrefix = doc.getTextWidth(contactPrefix);
+  const wEmail = doc.getTextWidth(contactEmail);
+  const wSuffix = doc.getTextWidth(contactSuffix);
+  const contactTotalW = wPrefix + wEmail + wSuffix;
+
   const line6Y = 39.2;
   const line6StartX = textCenterX - contactTotalW / 2;
   doc.setTextColor(...PDF_THEME.black);
@@ -619,7 +875,7 @@ function drawKopSurat(
 
   // Wrapped document title & subtitle in Times New Roman matching Profil_Sekolah_A4_86130973.pdf
   const centerX = pageWidth / 2;
-  let titleY = ruleY2 + (isWide ? 10.5 : 14.2);
+  let titleY = ruleY2 + (isWide ? 10.5 : 14.0);
   doc.setTextColor(...PDF_THEME.textDark);
   doc.setFont('times', 'bold');
   doc.setFontSize(12);
@@ -629,23 +885,23 @@ function drawKopSurat(
   ) as string[];
   titleLines.forEach((line) => {
     doc.text(line, centerX, titleY, { align: 'center' });
-    titleY += 5.4;
+    titleY += 5.8;
   });
 
   if (subtitle && subtitle.trim()) {
-    titleY += 0.9;
+    titleY += 0.8;
     doc.setFont('times', 'normal');
     doc.setFontSize(isWide ? 10.5 : 11);
     doc.setTextColor(...PDF_THEME.textMuted);
     const subLines = doc.splitTextToSize(cleanPdfText(subtitle), contentWidth - 4) as string[];
     subLines.forEach((line) => {
       doc.text(line, centerX, titleY, { align: 'center' });
-      titleY += 4.8;
+      titleY += 5.2;
     });
     return titleY + (isWide ? 3.2 : 4.2);
   }
 
-  return titleY + 3.5;
+  return titleY + 3.6;
 }
 
 function drawSignatureBlock(
@@ -659,7 +915,7 @@ function drawSignatureBlock(
   const contentWidth = pageWidth - PDF_MARGIN_X * 2;
   const isWide = pageWidth >= 260;
   const isThreeCol = Boolean(signer);
-  const fontSize = isThreeCol && !isWide ? 10 : 11;
+  const fontSize = isThreeCol && !isWide ? 9.8 : 11;
   const lineH = fontSize >= 11 ? 5.2 : 4.6;
 
   const isDigital = activeSignatureSettings?.mode === 'digital';
@@ -682,7 +938,6 @@ function drawSignatureBlock(
 
   const colCount = isThreeCol ? 3 : 2;
   const colSlotWidth = contentWidth / colCount;
-  const maxTextW = Math.max(52, colSlotWidth - 6);
 
   const cols: SigCol[] = signer
     ? [
@@ -743,23 +998,35 @@ function drawSignatureBlock(
         },
       ];
 
+  // Strict per-column horizontal bounds so text NEVER crosses margins or adjacent columns
+  const colMaxWidths = cols.map((col, idx) => {
+    const distLeft = col.x - PDF_MARGIN_X;
+    const distRight = pageWidth - PDF_MARGIN_X - col.x;
+    const leftGap = idx > 0 ? col.x - cols[idx - 1].x - 6 : distLeft * 2;
+    const rightGap = idx < cols.length - 1 ? cols[idx + 1].x - col.x - 6 : distRight * 2;
+    return Math.max(42, Math.min(colSlotWidth - 5, distLeft * 2 - 2, distRight * 2 - 2, leftGap, rightGap));
+  });
+
   doc.setFont('times', 'normal');
   doc.setFontSize(fontSize);
 
   const dateLineRaw = cleanPdfText(
     school?.tempatTanggalRapor || 'Wonosobo, 19 Desember 2026'
   );
-  const dateLines = doc.splitTextToSize(dateLineRaw, maxTextW + 12) as string[];
-  const roleWrapped = cols.map((c) => doc.splitTextToSize(c.role, maxTextW) as string[]);
+  const rightColMaxW = colMaxWidths[cols.length - 1];
+  const dateLines = wrapTextLinesSafely(doc, [dateLineRaw], rightColMaxW);
+  const roleWrapped = cols.map((c, i) => wrapTextLinesSafely(doc, [c.role], colMaxWidths[i]));
+  const nbmWrapped = cols.map((c, i) => wrapTextLinesSafely(doc, [c.nbm], colMaxWidths[i]));
   doc.setFont('times', 'bold');
-  const nameWrapped = cols.map((c) => doc.splitTextToSize(c.name, maxTextW) as string[]);
+  const nameWrapped = cols.map((c, i) => wrapTextLinesSafely(doc, [c.name], colMaxWidths[i]));
 
   const maxRoleLines = Math.max(...roleWrapped.map((l) => l.length), 1);
   const maxNameLines = Math.max(...nameWrapped.map((l) => l.length), 1);
+  const maxNbmLines = Math.max(...nbmWrapped.map((l) => l.length), 1);
 
-  const dateToPrefixGap = 2.0;
-  const sigGapMm = isThreeCol ? 23.0 : 27.0;
-  const nbmGapMm = 1.0;
+  const dateToPrefixGap = 2.2;
+  const sigGapMm = isThreeCol ? 25.0 : 28.0;
+  const nbmGapMm = 1.2;
 
   const totalBlockH =
     dateLines.length * lineH +
@@ -769,8 +1036,8 @@ function drawSignatureBlock(
     sigGapMm +
     maxNameLines * lineH +
     nbmGapMm +
-    lineH +
-    2.5;
+    maxNbmLines * lineH +
+    4.0;
 
   let y = startY + 9.5;
   if (y + totalBlockH > pageHeight - PDF_MARGIN_BOTTOM) {
@@ -778,6 +1045,26 @@ function drawSignatureBlock(
     y = PDF_MARGIN_TOP + 8;
   }
 
+  const prefixY = y + dateLines.length * lineH + dateToPrefixGap;
+  const roleStartY = prefixY + lineH;
+  const roleBottomY = roleStartY + (maxRoleLines - 1) * lineH;
+  const nameStartY = roleBottomY + sigGapMm;
+
+  // Clear vertical band strictly between role descenders and signer name ascenders
+  const clearTopY = roleBottomY + 2.0;
+  const clearBottomY = nameStartY - 4.0;
+  const clearH = Math.max(13, clearBottomY - clearTopY);
+  const sigCenterY = (clearTopY + clearBottomY) / 2;
+
+  // Pass 1: Draw semi-transparent school stamp FIRST (behind text so typography stays crisp)
+  cols.forEach((col, i) => {
+    if (col.drawStamp) {
+      const maxStampSize = Math.min(colMaxWidths[i] - 4, clearH + 7, isThreeCol ? 28 : 32);
+      drawStampImageInPdf(doc, stamp, col.x, sigCenterY, maxStampSize);
+    }
+  });
+
+  // Pass 2: Draw date, role labels, digital signatures, names, and wrapped NBMs
   doc.setFont('times', 'normal');
   doc.setFontSize(fontSize);
   doc.setTextColor(...PDF_THEME.textDark);
@@ -786,12 +1073,6 @@ function drawSignatureBlock(
   dateLines.forEach((line, idx) => {
     doc.text(line, rightColX, y + idx * lineH, { align: 'center' });
   });
-
-  const prefixY = y + dateLines.length * lineH + dateToPrefixGap;
-  const roleStartY = prefixY + lineH;
-  const roleBottomY = roleStartY + (maxRoleLines - 1) * lineH;
-  const sigCenterY = roleBottomY + sigGapMm * 0.48;
-  const nameStartY = roleBottomY + sigGapMm;
 
   cols.forEach((col, i) => {
     doc.setFont('times', 'normal');
@@ -811,10 +1092,14 @@ function drawSignatureBlock(
     });
 
     if (col.sigAsset) {
-      drawSignatureImageInPdf(doc, col.sigAsset, col.x, sigCenterY);
-    }
-    if (col.drawStamp) {
-      drawStampImageInPdf(doc, stamp, col.x, sigCenterY);
+      drawSignatureImageInPdf(
+        doc,
+        col.sigAsset,
+        col.x,
+        sigCenterY,
+        colMaxWidths[i] - 4,
+        clearH - 1.5
+      );
     }
 
     doc.setFont('times', 'bold');
@@ -823,10 +1108,12 @@ function drawSignatureBlock(
       doc.text(line, col.x, nameStartY + li * lineH, { align: 'center' });
     });
 
-    const nbmY = nameStartY + nameWrapped[i].length * lineH + nbmGapMm;
+    const nbmStartY = nameStartY + nameWrapped[i].length * lineH + nbmGapMm;
     doc.setFont('times', 'normal');
     doc.setFontSize(fontSize);
-    doc.text(col.nbm, col.x, nbmY, { align: 'center' });
+    nbmWrapped[i].forEach((line, li) => {
+      doc.text(line, col.x, nbmStartY + li * lineH, { align: 'center' });
+    });
   });
 }
 
@@ -838,7 +1125,7 @@ function addPageFooters(doc: jsPDF, paperSize: PaperSize): void {
     doc.setPage(i);
     doc.setDrawColor(210, 220, 232);
     doc.setLineWidth(0.2);
-    doc.line(PDF_MARGIN_X, pageHeight - 11.5, pageWidth - PDF_MARGIN_X, pageHeight - 11.5);
+    doc.line(PDF_MARGIN_X, pageHeight - 12.5, pageWidth - PDF_MARGIN_X, pageHeight - 12.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.6);
@@ -846,9 +1133,9 @@ function addPageFooters(doc: jsPDF, paperSize: PaperSize): void {
     doc.text(
       `IAS (Integrated Assessment System) • Format Kertas ${paperSize}`,
       PDF_MARGIN_X,
-      pageHeight - 7
+      pageHeight - 7.5
     );
-    doc.text(`Halaman ${i} dari ${pageCount}`, pageWidth - PDF_MARGIN_X, pageHeight - 7, {
+    doc.text(`Halaman ${i} dari ${pageCount}`, pageWidth - PDF_MARGIN_X, pageHeight - 7.5, {
       align: 'right',
     });
   }
@@ -993,12 +1280,7 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
     return;
   }
 
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation,
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, orientation);
 
   const contentWidth = getContentWidth(doc);
   const isWide = doc.internal.pageSize.getWidth() >= 260;
@@ -1022,53 +1304,96 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
         : `Seluruh Peserta Didik (${sorted.length} Siswa)`
     );
 
-    const bioFont = isWide ? 7.4 : 6.4;
-    autoTable(doc, {
-      ...getPrimaryTableStyles(bioFont, isWide ? 1.8 : 1.2),
-      startY,
-      margin: tableMargin,
-      tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
-        { fixed: isWide ? 9 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
-        { weight: 1.5, min: isWide ? 24 : 18, max: 30, halign: 'center' }, // NIS/NISN
-        { weight: 2.3, min: isWide ? 36 : 25, halign: 'left', fontStyle: 'bold' }, // Nama
-        { fixed: isWide ? 9 : 7.5, halign: 'center' }, // JK
-        { weight: 1.7, min: isWide ? 28 : 20, halign: 'left' }, // TTL
-        { weight: 0.9, min: isWide ? 15 : 12, max: 20, halign: 'center' }, // Agama
-        { weight: 1.0, min: isWide ? 16 : 13, max: 22, halign: 'center' }, // Rombel
-        { weight: 1.9, min: isWide ? 30 : 22, halign: 'left' }, // Ortu
-        { weight: 1.3, min: isWide ? 22 : 17, max: 28, halign: 'center' }, // Telp
-        { weight: 2.4, min: isWide ? 38 : 26, halign: 'left' }, // Alamat
-      ]),
-      head: [[
-        'No',
-        'NIS / NISN',
-        'Nama Peserta Didik',
-        'JK',
-        'Tempat, Tgl Lahir',
-        'Agama',
-        'Rombel',
-        'Orang Tua (Ayah / Ibu)',
-        'No. Telp',
-        'Alamat',
-      ]],
-      body: cleanTableRows(
-        sorted.length > 0
-          ? sorted.map((s, idx) => [
-              idx + 1,
-              `${s.nis || '-'}\n${s.nisn || '-'}`,
-              s.namaLengkap,
-              s.jenisKelamin,
-              `${s.tempatLahir || '-'}, ${s.tanggalLahir || '-'}`,
-              s.agama || '-',
-              s.rombelNama || `Kls ${s.tingkat}`,
-              `${s.namaAyah || '-'} / ${s.namaIbu || '-'}`,
-              s.noTelp || '-',
-              s.alamatSiswa || '-',
-            ])
-          : [['-', '-', 'Belum ada data peserta didik.', '-', '-', '-', '-', '-', '-', '-']]
-      ),
-    });
+    if (isWide) {
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(7.4, 1.7),
+        startY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        colSpecs: [
+          { fixed: 9, halign: 'center', fontStyle: 'bold' }, // No
+          { weight: 1.5, min: 24, max: 32, halign: 'center' }, // NIS/NISN
+          { weight: 2.3, min: 36, halign: 'left', fontStyle: 'bold' }, // Nama
+          { fixed: 9.5, halign: 'center' }, // JK
+          { weight: 1.7, min: 28, halign: 'left' }, // TTL
+          { weight: 0.9, min: 15, max: 20, halign: 'center' }, // Agama
+          { weight: 1.0, min: 16, max: 22, halign: 'center' }, // Rombel
+          { weight: 1.9, min: 30, halign: 'left' }, // Ortu
+          { weight: 1.3, min: 22, max: 28, halign: 'center' }, // Telp
+          { weight: 2.4, min: 38, halign: 'left' }, // Alamat
+        ],
+        head: [[
+          'No',
+          'NIS / NISN',
+          'Nama Peserta Didik',
+          'JK',
+          'Tempat, Tgl Lahir',
+          'Agama',
+          'Rombel',
+          'Orang Tua (Ayah / Ibu)',
+          'No. Telp',
+          'Alamat',
+        ]],
+        body: cleanTableRows(
+          sorted.length > 0
+            ? sorted.map((s, idx) => [
+                idx + 1,
+                `${s.nis || '-'}\n${s.nisn || '-'}`,
+                s.namaLengkap,
+                s.jenisKelamin,
+                `${s.tempatLahir || '-'}, ${s.tanggalLahir || '-'}`,
+                s.agama || '-',
+                s.rombelNama || `Kls ${s.tingkat}`,
+                `${s.namaAyah || '-'} / ${s.namaIbu || '-'}`,
+                s.noTelp || '-',
+                s.alamatSiswa || '-',
+              ])
+            : [['-', '-', 'Belum ada data peserta didik.', '-', '-', '-', '-', '-', '-', '-']]
+        ),
+      });
+    } else {
+      // Portrait A4/F4: combine JK/Agama and Orang Tua/Telp into 8 roomy columns with zero crowding
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(6.8, 1.3),
+        startY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        colSpecs: [
+          { fixed: 8, halign: 'center', fontStyle: 'bold' }, // No
+          { weight: 1.35, min: 20, max: 26, halign: 'center' }, // NIS/NISN
+          { weight: 2.1, min: 28, halign: 'left', fontStyle: 'bold' }, // Nama
+          { weight: 0.95, min: 15, max: 20, halign: 'center' }, // JK/Agama
+          { weight: 0.9, min: 14, max: 19, halign: 'center' }, // Rombel
+          { weight: 1.6, min: 23, halign: 'left' }, // TTL
+          { weight: 1.9, min: 27, halign: 'left' }, // Orang Tua & Telp
+          { weight: 2.2, min: 30, halign: 'left' }, // Alamat
+        ],
+        head: [[
+          'No',
+          'NIS / NISN',
+          'Nama Peserta Didik',
+          'JK /\nAgama',
+          'Rombel',
+          'Tempat, Tgl Lahir',
+          'Orang Tua & No. Telp',
+          'Alamat',
+        ]],
+        body: cleanTableRows(
+          sorted.length > 0
+            ? sorted.map((s, idx) => [
+                idx + 1,
+                `${s.nis || '-'}\n${s.nisn || '-'}`,
+                s.namaLengkap,
+                `${s.jenisKelamin}\n${s.agama || '-'}`,
+                s.rombelNama || `Kls ${s.tingkat}`,
+                `${s.tempatLahir || '-'},\n${s.tanggalLahir || '-'}`,
+                `${s.namaAyah || '-'} / ${s.namaIbu || '-'}${s.noTelp ? `\nTelp: ${s.noTelp}` : ''}`,
+                s.alamatSiswa || '-',
+              ])
+            : [['-', '-', 'Belum ada data peserta didik.', '-', '-', '-', '-', '-']]
+        ),
+      });
+    }
 
     const finalY = getLastTableY(doc, startY + 20);
     drawSignatureBlock(
@@ -1089,26 +1414,26 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
     );
 
     const sortedSubjects = [...subjects].sort((a, b) => a.urutan - b.urutan);
-    const kktpFont = isWide ? 7.8 : 7.0;
-    const klsColW = isWide ? 14 : 10.5;
-    autoTable(doc, {
-      ...getPrimaryTableStyles(kktpFont, isWide ? 1.8 : 1.2),
+    const kktpFont = isWide ? 7.8 : 6.8;
+    const klsColW = isWide ? 14.5 : 11.5;
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(kktpFont, isWide ? 1.8 : 1.0),
       startY,
       margin: tableMargin,
       tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
+      colSpecs: [
         { fixed: isWide ? 9.5 : 8, halign: 'center', fontStyle: 'bold' }, // No
-        { fixed: isWide ? 18 : 14, halign: 'center', fontStyle: 'bold' }, // Kode
-        { weight: 2.5, min: 30, halign: 'left', fontStyle: 'bold' }, // Mata Pelajaran
-        { weight: 1.4, min: 18, max: 38, halign: 'left' }, // Kelompok
-        { weight: 2.1, min: 26, halign: 'left' }, // Guru Mapel
+        { fixed: isWide ? 18 : 15, halign: 'center', fontStyle: 'bold' }, // Kode
+        { weight: 2.5, min: 28, halign: 'left', fontStyle: 'bold' }, // Mata Pelajaran
+        { weight: 1.35, min: 17, max: 38, halign: 'left' }, // Kelompok
+        { weight: 2.1, min: 25, halign: 'left' }, // Guru Mapel
         { fixed: klsColW, halign: 'center' },
         { fixed: klsColW, halign: 'center' },
         { fixed: klsColW, halign: 'center' },
         { fixed: klsColW, halign: 'center' },
         { fixed: klsColW, halign: 'center' },
         { fixed: klsColW, halign: 'center' },
-      ]),
+      ],
       head: [['No', 'Kode', 'Mata Pelajaran', 'Kelompok', 'Guru Mapel', 'Kls 1', 'Kls 2', 'Kls 3', 'Kls 4', 'Kls 5', 'Kls 6']],
       body: cleanTableRows(
         sortedSubjects.map((m, idx) => [
@@ -1141,25 +1466,25 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
     const sortedRombels = [...rombels].sort(
       (a, b) => a.tingkat - b.tingkat || a.namaRombel.localeCompare(b.namaRombel)
     );
-    const rombelFont = isWide ? 8.0 : 7.2;
-    autoTable(doc, {
-      ...getPrimaryTableStyles(rombelFont, isWide ? 2.0 : 1.4),
+    const rombelFont = isWide ? 8.0 : 7.1;
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(rombelFont, isWide ? 2.0 : 1.2),
       startY,
       margin: tableMargin,
       tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
+      colSpecs: [
         { fixed: isWide ? 10 : 8.5, halign: 'center', fontStyle: 'bold' }, // No
         { weight: 1.5, min: 20, halign: 'left', fontStyle: 'bold' }, // Nama Rombel
         { weight: 1.0, min: 15, max: 24, halign: 'center' }, // Tingkat
         { weight: 0.9, min: 14, max: 22, halign: 'center' }, // Fase
         { weight: 1.1, min: 16, max: 28, halign: 'center' }, // Ruang
-        { weight: 2.3, min: 30, halign: 'left' }, // Wali Kelas
+        { weight: 2.3, min: 28, halign: 'left' }, // Wali Kelas
         { weight: 1.3, min: 19, max: 30, halign: 'center' }, // NBM
-        { fixed: isWide ? 12 : 9.5, halign: 'center' }, // L
-        { fixed: isWide ? 12 : 9.5, halign: 'center' }, // P
-        { weight: 1.1, min: 18, max: 28, halign: 'center', fontStyle: 'bold' }, // Total / Kap.
-      ]),
-      head: [['No', 'Nama Rombel', 'Tingkat', 'Fase', 'Ruang', 'Wali Kelas', 'NBM', 'L', 'P', 'Total / Kap.']],
+        { fixed: isWide ? 12 : 10, halign: 'center' }, // L
+        { fixed: isWide ? 12 : 10, halign: 'center' }, // P
+        { weight: 1.15, min: 19, max: 28, halign: 'center', fontStyle: 'bold' }, // Total / Kap.
+      ],
+      head: [['No', 'Nama Rombel', 'Tingkat', 'Fase', 'Ruang', 'Wali Kelas', 'NBM', 'L', 'P', isWide ? 'Total / Kap.' : 'Total /\nKap.']],
       body: cleanTableRows(
         sortedRombels.map((r, idx) => {
           const list = students.filter((s) => s.rombelId === r.id);
@@ -1231,17 +1556,17 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
       ];
     });
 
-    const legerFont = isWide ? 7.8 : 6.9;
+    const legerFont = isWide ? 7.8 : 6.8;
     const scoreW = isWide ? 14.5 : 10.5;
-    autoTable(doc, {
-      ...getPrimaryTableStyles(legerFont, isWide ? 1.8 : 1.1),
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(legerFont, isWide ? 1.8 : 1.0),
       startY,
       margin: tableMargin,
       tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
+      colSpecs: [
         { fixed: isWide ? 9.5 : 8, halign: 'center', fontStyle: 'bold' }, // No
-        { fixed: isWide ? 22 : 16, halign: 'center' }, // NIS
-        { weight: 2.8, min: isWide ? 45 : 30, halign: 'left' }, // Nama
+        { fixed: isWide ? 22 : 16.5, halign: 'center' }, // NIS
+        { weight: 2.6, min: isWide ? 45 : 28, halign: 'left' }, // Nama
         { fixed: scoreW, halign: 'center' }, // TP1
         { fixed: scoreW, halign: 'center' }, // TP2
         { fixed: scoreW, halign: 'center' }, // TP3
@@ -1249,9 +1574,9 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
         { fixed: scoreW, halign: 'center' }, // STS
         { fixed: scoreW, halign: 'center' }, // SAS
         { fixed: isWide ? 15 : 11, halign: 'center', fontStyle: 'bold' }, // NA
-        { fixed: isWide ? 15.5 : 11.5, halign: 'center' }, // KKTP
-        { weight: 1.8, min: isWide ? 36 : 26, max: 56, halign: 'left', fontStyle: 'bold' }, // Status
-      ]),
+        { fixed: isWide ? 15.5 : 12.5, halign: 'center' }, // KKTP
+        { weight: 1.7, min: isWide ? 36 : 25, max: 56, halign: 'left', fontStyle: 'bold' }, // Status
+      ],
       head: [[
         'No',
         'NIS',
@@ -1289,33 +1614,33 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
     const belum = graded.filter((g) => g.statusKetercapaian === 'Belum Tercapai').length;
     const pctTercapai = graded.length > 0 ? ((tercapai / graded.length) * 100).toFixed(1) : '0.0';
 
-    const afterTableY = ensureSpace(doc, getLastTableY(doc, startY + 20) + 6.5, 22);
-    const sumFont = isWide ? 7.8 : 6.9;
+    const afterTableY = ensureSpace(doc, getLastTableY(doc, startY + 20) + 6.5, 24);
+    const sumFont = isWide ? 7.8 : 6.8;
 
-    autoTable(doc, {
-      ...getSummaryRedTableStyles(sumFont, isWide ? 1.8 : 1.2),
+    renderBalancedTable(doc, {
+      ...getSummaryRedTableStyles(sumFont, isWide ? 1.8 : 1.1),
       startY: afterTableY,
       margin: tableMargin,
       tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
-        { weight: 2.4, min: 36, halign: 'left', fillColor: PDF_THEME.white },
+      colSpecs: [
+        { weight: 2.3, min: 34, halign: 'left', fillColor: PDF_THEME.white },
         { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-        { weight: 0.9, min: 15, halign: 'center', fillColor: PDF_THEME.white },
-        { weight: 0.9, min: 15, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-        { weight: 0.9, min: 15, halign: 'center', fillColor: PDF_THEME.white },
-        { weight: 1.1, min: 17, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-        { weight: 1.1, min: 17, halign: 'center', fillColor: PDF_THEME.white },
-        { weight: 1.1, min: 17, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-      ]),
+        { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.white },
+        { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+        { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.white },
+        { weight: 1.15, min: 18, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+        { weight: 1.15, min: 18, halign: 'center', fillColor: PDF_THEME.white },
+        { weight: 1.05, min: 16, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      ],
       head: [[
         'Ringkasan Analisis Hasil Belajar',
-        'Rata-rata',
+        isWide ? 'Rata-rata' : 'Rata-\nrata',
         'Tertinggi',
         'Terendah',
         'Tercapai',
-        'Bimbingan',
-        'Belum Tercapai',
-        '% Tuntas',
+        isWide ? 'Perlu Bimbingan' : 'Perlu\nBimbingan',
+        isWide ? 'Belum Tercapai' : 'Belum\nTercapai',
+        isWide ? '% Tuntas' : '%\nTuntas',
       ]],
       body: cleanTableRows([[
         `${graded.length} dari ${rombelStudents.length} siswa dinilai`,
@@ -1384,15 +1709,15 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
       ['Total Rekap Penilaian Tercatat', `${assessments.length} Entri Nilai`],
     ];
 
-    autoTable(doc, {
+    renderBalancedTable(doc, {
       ...getPrimaryTableStyles(10, 2.5, 7.3),
       startY,
       margin: tableMargin,
       tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
+      colSpecs: [
         { fixed: isWide ? 72 : 58, fontStyle: 'bold', halign: 'left' },
         { weight: 1, min: 100, halign: 'left' },
-      ]),
+      ],
       head: [['Atribut Data Induk', 'Keterangan']],
       body: cleanTableRows(rows),
     });
@@ -1438,13 +1763,7 @@ export function generateCompetencyMappingPdf(options: {
   } = options;
 
   const signer = guruMapel?.nama?.trim() ? guruMapel : waliKelas;
-
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, 'portrait');
 
   const contentWidth = getContentWidth(doc);
   const tableMargin = getTableMargin();
@@ -1491,8 +1810,8 @@ export function generateCompetencyMappingPdf(options: {
     }
   });
 
-  autoTable(doc, {
-    ...getPrimaryTableStyles(7.8, 1.8),
+  renderBalancedTable(doc, {
+    ...getPrimaryTableStyles(7.8, 1.7),
     startY,
     margin: tableMargin,
     tableWidth: contentWidth,
@@ -1506,13 +1825,13 @@ export function generateCompetencyMappingPdf(options: {
         ? rows
         : [['-', 'Belum ada data pemetaan kompetensi', '-', '-', '-']]
     ),
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { fixed: 14, fontStyle: 'bold', halign: 'center' },
-      { weight: 1.6, min: 36, max: 48, halign: 'left' },
-      { fixed: 22, fontStyle: 'bold', halign: 'center' },
-      { weight: 3.2, min: 65, halign: 'left' },
-      { fixed: 23, halign: 'center', fontStyle: 'bold' },
-    ]),
+    colSpecs: [
+      { fixed: 15, fontStyle: 'bold', halign: 'center' },
+      { weight: 1.55, min: 35, max: 46, halign: 'left' },
+      { fixed: 23, fontStyle: 'bold', halign: 'center' },
+      { weight: 3.1, min: 62, halign: 'left' },
+      { fixed: 24, halign: 'center', fontStyle: 'bold' },
+    ],
   });
 
   let afterY = getLastTableY(doc, startY + 30);
@@ -1591,13 +1910,7 @@ export function generateItemAssessmentPdf(options: {
   } = options;
 
   const signer = guruMapel?.nama?.trim() ? guruMapel : waliKelas;
-
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, 'landscape');
 
   const contentWidth = getContentWidth(doc);
   const tableMargin = getTableMargin();
@@ -1615,21 +1928,23 @@ export function generateItemAssessmentPdf(options: {
     }  •  KKTP ${kktp}  •  TP ${tahunPelajaran} Sem. ${semester}`
   );
 
-  // Determine whether all question + TP columns fit cleanly in one table, or chunk into balanced sections
-  const minQColW = 9.2;
+  // Determine whether all question + TP columns fit comfortably in one table without crowding
+  const minQColW = 10.5;
   const fixedNoW = 8.5;
-  const fixedNamaW = Math.min(44, Math.max(34, contentWidth * 0.145));
-  const fixedTotalW = 13.5;
-  const fixedNilaiW = 13.5;
-  const tpColW = tpCodes.length > 0 ? Math.max(12.5, Math.min(18, 84 / tpCodes.length)) : 0;
-  const reservedSummaryW = fixedNoW + fixedNamaW + fixedTotalW + fixedNilaiW + tpCodes.length * tpColW;
+  const fixedNamaW = Math.min(44, Math.max(36, contentWidth * 0.145));
+  const fixedTotalW = 15.0;
+  const fixedNilaiW = 14.5;
+  const minTpColW = 16.5;
+  const reservedSummaryW = fixedNoW + fixedNamaW + fixedTotalW + fixedNilaiW + tpCodes.length * minTpColW;
   const availableForAllQ = contentWidth - reservedSummaryW;
-  const fitsSingleTable = questions.length === 0 || questions.length * minQColW <= availableForAllQ;
+  const fitsSingleTable =
+    tpCodes.length <= 6 &&
+    (questions.length === 0 || questions.length * minQColW <= availableForAllQ);
 
   if (fitsSingleTable) {
     const totalCols = 2 + questions.length + 2 + tpCodes.length;
-    const fontSize = totalCols > 20 ? 6.2 : totalCols > 14 ? 6.8 : 7.4;
-    const padX = totalCols > 20 ? 0.9 : totalCols > 14 ? 1.2 : 1.6;
+    const fontSize = totalCols > 18 ? 6.4 : totalCols > 13 ? 6.9 : 7.4;
+    const padX = totalCols > 18 ? 0.9 : totalCols > 13 ? 1.2 : 1.5;
     const primary = getPrimaryTableStyles(fontSize, padX);
 
     const headRow = [
@@ -1661,14 +1976,14 @@ export function generateItemAssessmentPdf(options: {
 
     const colSpecs: PdfColSpec[] = [
       { fixed: fixedNoW, fontStyle: 'bold', halign: 'center' },
-      { weight: 3.0, min: 34, max: 54, halign: 'left' },
-      ...questions.map((): PdfColSpec => ({ weight: 0.72, min: 8.5, max: 14, halign: 'center' })),
-      { weight: 1.0, min: 12.5, max: 18, halign: 'center', fontStyle: 'bold' },
-      { weight: 1.0, min: 12.5, max: 18, halign: 'center', fontStyle: 'bold' },
-      ...tpCodes.map((): PdfColSpec => ({ weight: 1.05, min: 12.5, max: 20, halign: 'center' })),
+      { weight: 3.0, min: 36, max: 54, halign: 'left' },
+      ...questions.map((): PdfColSpec => ({ weight: 0.78, min: 10.2, max: 14.5, halign: 'center' })),
+      { weight: 1.05, min: 14.5, max: 19, halign: 'center', fontStyle: 'bold' },
+      { weight: 1.0, min: 14, max: 18, halign: 'center', fontStyle: 'bold' },
+      ...tpCodes.map((): PdfColSpec => ({ weight: 1.15, min: 16, max: 22, halign: 'center' })),
     ];
 
-    autoTable(doc, {
+    renderBalancedTable(doc, {
       ...primary,
       startY: cursorY,
       margin: tableMargin,
@@ -1677,7 +1992,7 @@ export function generateItemAssessmentPdf(options: {
         ...primary.bodyStyles,
         halign: 'center',
       },
-      columnStyles: buildBalancedColumnStyles(contentWidth, colSpecs),
+      colSpecs,
       didParseCell: (data) => {
         if (data.section === 'body' && data.row.index === bodyRows.length) {
           data.cell.styles.fontStyle = 'bold';
@@ -1691,8 +2006,8 @@ export function generateItemAssessmentPdf(options: {
 
     cursorY = getLastTableY(doc, cursorY + 40);
   } else {
-    // Multi-part balanced layout: Part 1..K for question scores, final part for Total + Nilai + Rata per TP
-    const maxQPerChunk = Math.max(10, Math.floor((contentWidth - fixedNoW - fixedNamaW) / 11.2));
+    // Multi-part balanced layout: Part 1..K for question scores, final part(s) for Total + Nilai + Rata per TP
+    const maxQPerChunk = Math.max(10, Math.floor((contentWidth - fixedNoW - fixedNamaW) / 12.0));
     const chunks: QuestionItem[][] = [];
     for (let i = 0; i < questions.length; i += maxQPerChunk) {
       chunks.push(questions.slice(i, i + maxQPerChunk));
@@ -1709,10 +2024,10 @@ export function generateItemAssessmentPdf(options: {
         doc,
         `Bagian ${chunkIdx + 1}: Rincian Skor Butir Soal #${firstNo} s.d. #${lastNo}`,
         cursorY,
-        24
+        28
       );
 
-      const primary = getPrimaryTableStyles(6.8, 1.1);
+      const primary = getPrimaryTableStyles(6.9, 1.1);
       const headRow = [
         'No',
         'Nama Siswa',
@@ -1727,10 +2042,10 @@ export function generateItemAssessmentPdf(options: {
       const colSpecs: PdfColSpec[] = [
         { fixed: 9, fontStyle: 'bold', halign: 'center' },
         { weight: 2.8, min: 42, max: 62, halign: 'left' },
-        ...chunk.map((): PdfColSpec => ({ weight: 1.0, min: 9.5, halign: 'center' })),
+        ...chunk.map((): PdfColSpec => ({ weight: 1.0, min: 10.5, halign: 'center' })),
       ];
 
-      autoTable(doc, {
+      renderBalancedTable(doc, {
         ...primary,
         startY: cursorY,
         margin: tableMargin,
@@ -1739,7 +2054,7 @@ export function generateItemAssessmentPdf(options: {
           ...primary.bodyStyles,
           halign: 'center',
         },
-        columnStyles: buildBalancedColumnStyles(contentWidth, colSpecs),
+        colSpecs,
         head: [cleanTableRows([headRow])[0]],
         body: cleanTableRows(bodyRows),
       });
@@ -1747,73 +2062,86 @@ export function generateItemAssessmentPdf(options: {
       cursorY = getLastTableY(doc, cursorY + 30) + 6;
     });
 
-    // Final summary table: Total Skor, Nilai (100), and Rata per TP
-    cursorY = drawSectionHeading(
-      doc,
-      `Rekapitulasi Total Skor, Nilai Akhir (Skala 100) & Rata-rata per TP`,
-      cursorY,
-      32
-    );
+    // Final summary table(s): Total Skor, Nilai (100), and Rata per TP (chunked if many TPs)
+    const maxTpPerChunk = Math.max(6, Math.floor((contentWidth - 9 - 48 - 20 - 18) / 17.5));
+    const tpChunks: string[][] = [];
+    if (tpCodes.length === 0) {
+      tpChunks.push([]);
+    } else {
+      for (let i = 0; i < tpCodes.length; i += maxTpPerChunk) {
+        tpChunks.push(tpCodes.slice(i, i + maxTpPerChunk));
+      }
+    }
 
-    const sumCols = 4 + tpCodes.length;
-    const sumFont = sumCols > 14 ? 6.6 : 7.4;
-    const sumPrimary = getPrimaryTableStyles(sumFont, sumCols > 14 ? 1.1 : 1.7);
+    tpChunks.forEach((tpChunk, tpIdx) => {
+      const partLabel = tpChunks.length > 1 ? ` (Bagian ${tpIdx + 1}/${tpChunks.length})` : '';
+      cursorY = drawSectionHeading(
+        doc,
+        `Rekapitulasi Total Skor, Nilai Akhir (Skala 100) & Rata-rata per TP${partLabel}`,
+        cursorY,
+        34
+      );
 
-    const sumHead = [
-      'No',
-      'Nama Siswa',
-      `Total Skor\n(Max ${totalSkorMax})`,
-      'Nilai\n(100)',
-      ...tpCodes.map((code) => `Rata\n${code}`),
-    ];
-    const sumBody = rows.map((r, idx) => [
-      idx + 1,
-      r.namaLengkap,
-      r.totalSkor,
-      r.nilaiAkhir,
-      ...tpCodes.map((code) => r.tpAverages[code] ?? 0),
-    ]);
-    const sumFooter = [
-      '',
-      'Rata-rata Kelas',
-      '',
-      avgNilaiAkhir,
-      ...tpCodes.map((code) => avgByTp[code] ?? 0),
-    ];
+      const sumCols = 4 + tpChunk.length;
+      const sumFont = sumCols > 12 ? 6.8 : 7.4;
+      const sumPrimary = getPrimaryTableStyles(sumFont, sumCols > 12 ? 1.1 : 1.6);
 
-    const sumSpecs: PdfColSpec[] = [
-      { fixed: 9, fontStyle: 'bold', halign: 'center' },
-      { weight: 2.8, min: 44, max: 68, halign: 'left' },
-      { weight: 1.1, min: 18, max: 26, halign: 'center', fontStyle: 'bold' },
-      { weight: 1.0, min: 16, max: 24, halign: 'center', fontStyle: 'bold' },
-      ...tpCodes.map((): PdfColSpec => ({ weight: 1.0, min: 14, halign: 'center' })),
-    ];
+      const sumHead = [
+        'No',
+        'Nama Siswa',
+        `Total Skor\n(Max ${totalSkorMax})`,
+        'Nilai\n(100)',
+        ...tpChunk.map((code) => `Rata\n${code}`),
+      ];
+      const sumBody = rows.map((r, idx) => [
+        idx + 1,
+        r.namaLengkap,
+        r.totalSkor,
+        r.nilaiAkhir,
+        ...tpChunk.map((code) => r.tpAverages[code] ?? 0),
+      ]);
+      const sumFooter = [
+        '',
+        'Rata-rata Kelas',
+        '',
+        avgNilaiAkhir,
+        ...tpChunk.map((code) => avgByTp[code] ?? 0),
+      ];
 
-    autoTable(doc, {
-      ...sumPrimary,
-      startY: cursorY,
-      margin: tableMargin,
-      tableWidth: contentWidth,
-      bodyStyles: {
-        ...sumPrimary.bodyStyles,
-        halign: 'center',
-      },
-      columnStyles: buildBalancedColumnStyles(contentWidth, sumSpecs),
-      didParseCell: (data) => {
-        if (data.section === 'body' && data.row.index === sumBody.length) {
-          data.cell.styles.fontStyle = 'bold';
-          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
-          data.cell.styles.lineColor = PDF_THEME.redBorder;
-        }
-      },
-      head: [cleanTableRows([sumHead])[0]],
-      body: cleanTableRows([...sumBody, sumFooter]),
+      const sumSpecs: PdfColSpec[] = [
+        { fixed: 9, fontStyle: 'bold', halign: 'center' },
+        { weight: 2.8, min: 44, max: 68, halign: 'left' },
+        { weight: 1.1, min: 19, max: 26, halign: 'center', fontStyle: 'bold' },
+        { weight: 1.0, min: 17, max: 24, halign: 'center', fontStyle: 'bold' },
+        ...tpChunk.map((): PdfColSpec => ({ weight: 1.05, min: 16.5, halign: 'center' })),
+      ];
+
+      renderBalancedTable(doc, {
+        ...sumPrimary,
+        startY: cursorY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        bodyStyles: {
+          ...sumPrimary.bodyStyles,
+          halign: 'center',
+        },
+        colSpecs: sumSpecs,
+        didParseCell: (data) => {
+          if (data.section === 'body' && data.row.index === sumBody.length) {
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+            data.cell.styles.lineColor = PDF_THEME.redBorder;
+          }
+        },
+        head: [cleanTableRows([sumHead])[0]],
+        body: cleanTableRows([...sumBody, sumFooter]),
+      });
+
+      cursorY = getLastTableY(doc, cursorY + 30) + 6;
     });
-
-    cursorY = getLastTableY(doc, cursorY + 30);
   }
 
-  drawSignatureBlock(doc, schoolProfile, cursorY + 2, {
+  drawSignatureBlock(doc, schoolProfile, cursorY, {
     roleLabel: 'Guru Mata Pelajaran',
     nama: signer?.nama || '',
     nbm: signer?.nbm || '',
@@ -1860,13 +2188,7 @@ export function generateItemAnalyticsPdf(options: {
   } = options;
 
   const signer = guruMapel?.nama?.trim() ? guruMapel : waliKelas;
-
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, 'portrait');
 
   const contentWidth = getContentWidth(doc);
   const tableMargin = getTableMargin();
@@ -1888,17 +2210,17 @@ export function generateItemAnalyticsPdf(options: {
   // Section 1: Statistik Evaluasi Belajar
   y = drawSectionHeading(doc, '1. Statistik Evaluasi Belajar & Distribusi Frekuensi', y, 36);
 
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getSummaryRedTableStyles(7.6, 1.8),
     startY: y,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { weight: 1.5, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 0.9, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.8, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 1.1, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-    ]),
+    ],
     head: [['Statistik', 'Nilai', 'Statistik', 'Nilai']],
     body: cleanTableRows([
       ['Nilai Tertinggi', String(summary.nilaiTertinggi), 'Daya Serap Kelas', `${summary.dayaSerapKelasPersen}%`],
@@ -1917,10 +2239,10 @@ export function generateItemAnalyticsPdf(options: {
     ]),
   });
 
-  y = getLastTableY(doc, y + 25) + 4;
+  y = getLastTableY(doc, y + 25) + 4.5;
 
   const freqStyles = getPrimaryTableStyles(7.4, 1.4);
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...freqStyles,
     startY: y,
     margin: tableMargin,
@@ -1929,10 +2251,10 @@ export function generateItemAnalyticsPdf(options: {
       ...freqStyles.bodyStyles,
       halign: 'center',
     },
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { fixed: 24, fontStyle: 'bold', halign: 'left' },
-      ...summary.frequencyDistribution.map((): PdfColSpec => ({ weight: 1.0, min: 14, halign: 'center' })),
-    ]),
+      ...summary.frequencyDistribution.map((): PdfColSpec => ({ weight: 1.0, min: 15, halign: 'center' })),
+    ],
     head: [cleanTableRows([['Rentang', ...summary.frequencyDistribution.map((b) => b.label)]])[0]],
     body: cleanTableRows([
       ['Siswa', ...summary.frequencyDistribution.map((b) => String(b.count))],
@@ -1945,7 +2267,7 @@ export function generateItemAnalyticsPdf(options: {
   // Section 2: Daya Serap per TP / Indikator
   y = drawSectionHeading(doc, '2. Persentase Daya Serap per TP / Indikator', y, 32);
 
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getPrimaryTableStyles(7.5, 1.6),
     startY: y,
     margin: tableMargin,
@@ -1962,13 +2284,13 @@ export function generateItemAnalyticsPdf(options: {
           ])
         : [['-', 'Belum ada data TP terukur.', '-', '-', '-']]
     ),
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { fixed: 20, fontStyle: 'bold', halign: 'center' },
-      { weight: 3.2, min: 60, halign: 'left' },
+    colSpecs: [
+      { fixed: 22, fontStyle: 'bold', halign: 'center' },
+      { weight: 3.2, min: 58, halign: 'left' },
       { fixed: 22, halign: 'center' },
-      { fixed: 20, halign: 'center', fontStyle: 'bold' },
-      { fixed: 26, halign: 'center', fontStyle: 'bold' },
-    ]),
+      { fixed: 21, halign: 'center', fontStyle: 'bold' },
+      { fixed: 27, halign: 'center', fontStyle: 'bold' },
+    ],
   });
 
   y = getLastTableY(doc, y + 25) + 6.5;
@@ -1976,8 +2298,8 @@ export function generateItemAnalyticsPdf(options: {
   // Section 3: Analisis Butir Soal (Indeks Kesukaran)
   y = drawSectionHeading(doc, '3. Analisis Instrumen & Indeks Kesukaran Tiap Soal', y, 36);
 
-  const qTable = getPrimaryTableStyles(7.0, 1.2);
-  autoTable(doc, {
+  const qTable = getPrimaryTableStyles(7.0, 1.1);
+  renderBalancedTable(doc, {
     ...qTable,
     startY: y,
     margin: tableMargin,
@@ -1986,18 +2308,18 @@ export function generateItemAnalyticsPdf(options: {
       ...qTable.bodyStyles,
       halign: 'center',
     },
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { fixed: 9, fontStyle: 'bold', halign: 'center' }, // No
-      { weight: 2.0, min: 30, halign: 'left' }, // Jenis
-      { fixed: 19, halign: 'center', fontStyle: 'bold' }, // Kode TP
-      { fixed: 11, halign: 'center' }, // Max
-      { fixed: 12, halign: 'center' }, // Rata
-      { fixed: 16.5, halign: 'center' }, // Indeks (P)
-      { fixed: 15.5, halign: 'center' }, // Serap %
-      { weight: 1.15, min: 20, halign: 'center' }, // Tingkat
-      { weight: 1.15, min: 20, fontStyle: 'bold', halign: 'center' }, // Kriteria
-    ]),
-    head: [['No', 'Jenis Soal', 'Kode TP', 'Max', 'Rata', 'Indeks (P)', 'Serap %', 'Tingkat', 'Kriteria']],
+      { weight: 2.1, min: 32, halign: 'left' }, // Jenis
+      { fixed: 21, halign: 'center', fontStyle: 'bold' }, // Kode TP
+      { fixed: 11.5, halign: 'center' }, // Max
+      { fixed: 12.5, halign: 'center' }, // Rata
+      { fixed: 16, halign: 'center' }, // Indeks (P)
+      { fixed: 15.5, halign: 'center' }, // Daya Serap
+      { weight: 1.1, min: 20, halign: 'center' }, // Tingkat
+      { weight: 1.1, min: 20, fontStyle: 'bold', halign: 'center' }, // Kriteria
+    ],
+    head: [['No', 'Jenis Soal', 'Kode TP', 'Max', 'Rata', 'Indeks\n(P)', 'Daya\nSerap', 'Tingkat', 'Kriteria']],
     body: cleanTableRows(
       summary.questionAnalysis.length > 0
         ? summary.questionAnalysis.map((q) => [
@@ -2020,7 +2342,7 @@ export function generateItemAnalyticsPdf(options: {
   // Section 4: Pemetaan Kesalahan Siswa
   y = drawSectionHeading(doc, '4. Pemetaan Kesalahan Siswa & Tindak Lanjut', y, 36);
 
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getPrimaryTableStyles(7.2, 1.4),
     startY: y,
     margin: tableMargin,
@@ -2040,14 +2362,14 @@ export function generateItemAnalyticsPdf(options: {
           ])
         : [['-', 'Belum ada data siswa.', '-', '-', '-', '-']]
     ),
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { fixed: 9, halign: 'center', fontStyle: 'bold' },
       { weight: 1.9, min: 34, halign: 'left' },
-      { fixed: 13, halign: 'center', fontStyle: 'bold' },
+      { fixed: 13.5, halign: 'center', fontStyle: 'bold' },
       { weight: 1.2, min: 22, halign: 'left' },
       { weight: 1.5, min: 28, halign: 'left' },
       { weight: 2.2, min: 40, halign: 'left' },
-    ]),
+    ],
   });
 
   const finalY = getLastTableY(doc, y + 30);
@@ -2100,13 +2422,7 @@ export function generateGradeProcessingPdf(params: {
   } = params;
 
   const signer = guruMapel?.nama?.trim() ? guruMapel : waliKelas;
-
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, 'landscape');
 
   const contentWidth = getContentWidth(doc);
   const tableMargin = getTableMargin();
@@ -2145,8 +2461,8 @@ export function generateGradeProcessingPdf(params: {
   const { summary } = result;
 
   // Main Separated Audit & Final Grade Table
-  autoTable(doc, {
-    ...getPrimaryTableStyles(7.3, 1.5),
+  renderBalancedTable(doc, {
+    ...getPrimaryTableStyles(7.3, 1.4),
     startY: y,
     margin: tableMargin,
     tableWidth: contentWidth,
@@ -2190,37 +2506,37 @@ export function generateGradeProcessingPdf(params: {
           ])
         : [['-', '-', 'Belum ada data pengolahan nilai.', '-', '-', '-', '-', '-', '-', '-', '-', '-', '-']]
     ),
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { fixed: 9, halign: 'center', fontStyle: 'bold' }, // No
       { fixed: 20, halign: 'center' }, // NIS
       { weight: 2.3, min: 40, halign: 'left' }, // Nama
-      { fixed: 16.5, halign: 'center', fontStyle: 'bold' }, // Nilai Asli
-      { fixed: 20, halign: 'center' }, // Program
+      { fixed: 17.5, halign: 'center', fontStyle: 'bold' }, // Nilai Asli
+      { fixed: 21, halign: 'center' }, // Program
       { fixed: 11.5, halign: 'center' }, // R1
       { fixed: 11.5, halign: 'center' }, // R2
       { fixed: 11.5, halign: 'center' }, // P
-      { fixed: 15, halign: 'center', fontStyle: 'bold' }, // Pasca R/P
-      { fixed: 14.5, halign: 'center' }, // Katrol
-      { fixed: 15.5, halign: 'center', fontStyle: 'bold' }, // Nilai Jadi
-      { fixed: 22, halign: 'center', fontStyle: 'bold' }, // Status
-      { weight: 2.4, min: 42, halign: 'left' }, // Catatan
-    ]),
+      { fixed: 16, halign: 'center', fontStyle: 'bold' }, // Pasca R/P
+      { fixed: 16, halign: 'center' }, // Katrol
+      { fixed: 16, halign: 'center', fontStyle: 'bold' }, // Nilai Jadi
+      { fixed: 22.5, halign: 'center', fontStyle: 'bold' }, // Status
+      { weight: 2.4, min: 40, halign: 'left' }, // Catatan
+    ],
   });
 
   y = ensureSpace(doc, getLastTableY(doc, y + 30) + 6.5, 28);
 
   // Summary & Audit Policy Table
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getSummaryRedTableStyles(7.4, 1.8),
     startY: y,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { weight: 1.0, min: 42, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 1.5, min: 60, halign: 'left', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.2, min: 52, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 1.3, min: 56, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-    ]),
+    ],
     head: [['Kebijakan Evaluasi & Audit', 'Detail Konfigurasi', 'Ringkasan Statistik Kelas', 'Hasil']],
     body: cleanTableRows([
       [
@@ -2284,12 +2600,7 @@ export function generateFinalGradeSubjectPdf(params: {
           fallbackRombel: rombel,
         });
 
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation,
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, orientation);
 
   const contentWidth = getContentWidth(doc);
   const isWide = doc.internal.pageSize.getWidth() >= 260;
@@ -2302,7 +2613,7 @@ export function generateFinalGradeSubjectPdf(params: {
         }  •  KKTP ${report.kktp}`
       : 'Rekapitulasi Nilai Akhir Kumulatif SLM + ASAS';
 
-  const startY = drawKopSurat(
+  let cursorY = drawKopSurat(
     doc,
     schoolProfile,
     'Laporan Nilai Akhir Mata Pelajaran (Kumulatif SLM + ASAS)',
@@ -2312,135 +2623,293 @@ export function generateFinalGradeSubjectPdf(params: {
   const slmCols = report.slmNumbers;
   const hasSlmCols = slmCols.length > 0;
   const slmCount = hasSlmCols ? slmCols.length : 1;
-  const baseFont = isWide
-    ? slmCount > 6
-      ? 6.3
-      : 6.9
-    : slmCount > 4
-      ? 5.6
-      : 6.2;
-  const padX = isWide ? (slmCount > 6 ? 1.0 : 1.3) : 0.8;
-  const tpFont = Math.max(5.4, baseFont - 0.5);
+  const useUnifiedLayout = isWide && slmCount <= 6;
 
-  const headRow = [
-    'No',
-    'NIS',
-    'Nama Peserta Didik',
-    ...(hasSlmCols ? slmCols.map((n) => `LM${n}`) : ['SLM']),
-    'Rata\nSLM',
-    'ASAS',
-    'Nilai\nAkhir',
-    'KKTP',
-    'Status',
-    'TP Tertinggi',
-    'TP Terendah',
-  ];
+  if (useUnifiedLayout) {
+    const baseFont = slmCount > 4 ? 6.7 : 7.0;
+    const padX = slmCount > 4 ? 1.1 : 1.3;
+    const tpFont = Math.max(5.8, baseFont - 0.4);
 
-  const bodyRows = report.rows.map((r, idx) => [
-    idx + 1,
-    r.nis || '-',
-    r.namaLengkap,
-    ...(hasSlmCols
-      ? slmCols.map((n) =>
-          r.slmScores[n]?.score !== null && r.slmScores[n]?.score !== undefined
-            ? String(r.slmScores[n].score)
-            : '-'
-        )
-      : ['-']),
-    r.rataSlm !== null ? String(r.rataSlm) : '-',
-    r.asas.score !== null ? String(r.asas.score) : '-',
-    r.nilaiAkhir !== null ? String(r.nilaiAkhir) : '-',
-    String(r.kktp),
-    r.status,
-    r.tpTertinggi
-      ? `${r.tpTertinggi.kodeTp} (${r.tpTertinggi.nilai}) — ${r.capaianTertinggiText}`
-      : '-',
-    r.tpTerendah
-      ? `${r.tpTerendah.kodeTp} (${r.tpTerendah.nilai}) — ${r.capaianTerendahText}`
-      : r.tpTertinggi
-        ? 'Hanya 1 TP terukur'
+    const headRow = [
+      'No',
+      'NIS',
+      'Nama Peserta Didik',
+      ...(hasSlmCols ? slmCols.map((n) => `LM${n}`) : ['SLM']),
+      'Rata\nSLM',
+      'ASAS',
+      'Nilai\nAkhir',
+      'KKTP',
+      'Status',
+      'TP Tertinggi',
+      'TP Terendah',
+    ];
+
+    const bodyRows = report.rows.map((r, idx) => [
+      idx + 1,
+      r.nis || '-',
+      r.namaLengkap,
+      ...(hasSlmCols
+        ? slmCols.map((n) =>
+            r.slmScores[n]?.score !== null && r.slmScores[n]?.score !== undefined
+              ? String(r.slmScores[n].score)
+              : '-'
+          )
+        : ['-']),
+      r.rataSlm !== null ? String(r.rataSlm) : '-',
+      r.asas.score !== null ? String(r.asas.score) : '-',
+      r.nilaiAkhir !== null ? String(r.nilaiAkhir) : '-',
+      String(r.kktp),
+      r.status,
+      r.tpTertinggi
+        ? `${r.tpTertinggi.kodeTp} (${r.tpTertinggi.nilai}) — ${r.capaianTertinggiText}`
         : '-',
-  ]);
+      r.tpTerendah
+        ? `${r.tpTerendah.kodeTp} (${r.tpTerendah.nilai}) — ${r.capaianTerendahText}`
+        : r.tpTertinggi
+          ? 'Hanya 1 TP terukur'
+          : '-',
+    ]);
 
-  const tpTerendahColIndex = headRow.length - 1;
-  const tpTertinggiColIndex = headRow.length - 2;
-  const scoreColW = isWide ? (slmCount > 6 ? 9.8 : 11.2) : slmCount > 4 ? 7.6 : 8.8;
+    const tpTerendahColIndex = headRow.length - 1;
+    const tpTertinggiColIndex = headRow.length - 2;
+    const scoreColW = slmCount > 4 ? 10.8 : 11.8;
 
-  const colSpecs: PdfColSpec[] = [
-    { fixed: isWide ? 7.8 : 6.5, halign: 'center', fontStyle: 'bold' }, // No
-    { fixed: isWide ? 16.5 : 13, halign: 'center' }, // NIS
-    { weight: 2.2, min: isWide ? 32 : 22, max: 46, halign: 'left' }, // Nama
-    ...Array.from({ length: slmCount }, (): PdfColSpec => ({ fixed: scoreColW, halign: 'center' })), // LM 1..N
-    { fixed: isWide ? 11.5 : 9, halign: 'center' }, // Rata SLM
-    { fixed: isWide ? 11.5 : 9, halign: 'center' }, // ASAS
-    { fixed: isWide ? 12 : 9.5, halign: 'center', fontStyle: 'bold' }, // Nilai Akhir
-    { fixed: isWide ? 10.5 : 8.5, halign: 'center' }, // KKTP
-    { fixed: isWide ? 20 : 15, halign: 'left', fontStyle: 'bold' }, // Status
-    { weight: 3.1, min: isWide ? 36 : 23, halign: 'left', fontSize: tpFont }, // TP Tertinggi
-    { weight: 3.1, min: isWide ? 36 : 23, halign: 'left', fontSize: tpFont }, // TP Terendah
-  ];
+    const colSpecs: PdfColSpec[] = [
+      { fixed: 8, halign: 'center', fontStyle: 'bold' }, // No
+      { fixed: 17.5, halign: 'center' }, // NIS
+      { weight: 2.2, min: 32, max: 46, halign: 'left' }, // Nama
+      ...Array.from({ length: slmCount }, (): PdfColSpec => ({ fixed: scoreColW, halign: 'center' })), // LM 1..N
+      { fixed: 12, halign: 'center' }, // Rata SLM
+      { fixed: 12, halign: 'center' }, // ASAS
+      { fixed: 12.5, halign: 'center', fontStyle: 'bold' }, // Nilai Akhir
+      { fixed: 12, halign: 'center' }, // KKTP
+      { fixed: 22, halign: 'left', fontStyle: 'bold' }, // Status
+      { weight: 3.1, min: 36, halign: 'left', fontSize: tpFont }, // TP Tertinggi
+      { weight: 3.1, min: 36, halign: 'left', fontSize: tpFont }, // TP Terendah
+    ];
 
-  autoTable(doc, {
-    ...getPrimaryTableStyles(baseFont, padX),
-    startY,
-    margin: tableMargin,
-    tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, colSpecs),
-    head: [cleanTableRows([headRow])[0]],
-    body: cleanTableRows(
-      bodyRows.length > 0
-        ? bodyRows
-        : [
-            [
-              '-',
-              '-',
-              'Belum ada data peserta didik pada rombel ini.',
-              ...Array(headRow.length - 3).fill('-'),
-            ],
-          ]
-    ),
-    didParseCell: (data) => {
-      if (data.section === 'body' && report.rows[data.row.index]) {
-        const row = report.rows[data.row.index];
-        if (data.column.index === tpTertinggiColIndex && row.tpTertinggi) {
-          data.cell.styles.textColor = [6, 95, 70];
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(baseFont, padX),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs,
+      head: [cleanTableRows([headRow])[0]],
+      body: cleanTableRows(
+        bodyRows.length > 0
+          ? bodyRows
+          : [
+              [
+                '-',
+                '-',
+                'Belum ada data peserta didik pada rombel ini.',
+                ...Array(headRow.length - 3).fill('-'),
+              ],
+            ]
+      ),
+      didParseCell: (data) => {
+        if (data.section === 'body' && report.rows[data.row.index]) {
+          const row = report.rows[data.row.index];
+          if (data.column.index === tpTertinggiColIndex && row.tpTertinggi) {
+            data.cell.styles.textColor = [6, 95, 70];
+          }
+          if (data.column.index === tpTerendahColIndex && row.tpTerendah && row.tpTerendah.nilai < row.kktp) {
+            data.cell.styles.textColor = [185, 28, 28];
+          }
         }
-        if (data.column.index === tpTerendahColIndex && row.tpTerendah && row.tpTerendah.nilai < row.kktp) {
-          data.cell.styles.textColor = [185, 28, 28];
-        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 25);
+  } else {
+    // Portrait OR many SLMs (> 6): Split into roomy Score Table(s) + roomy TP Extremes Table
+    const maxSlmPerChunk = isWide ? 12 : 6;
+    const slmChunks: number[][] = [];
+    if (!hasSlmCols) {
+      slmChunks.push([]);
+    } else {
+      for (let i = 0; i < slmCols.length; i += maxSlmPerChunk) {
+        slmChunks.push(slmCols.slice(i, i + maxSlmPerChunk));
       }
-    },
-  });
+    }
 
-  const afterTableY = ensureSpace(doc, getLastTableY(doc, startY + 25) + 6.5, 22);
+    slmChunks.forEach((chunk, chunkIdx) => {
+      const isLastChunk = chunkIdx === slmChunks.length - 1;
+      const partLabel = slmChunks.length > 1 ? ` (Bagian ${chunkIdx + 1}/${slmChunks.length})` : '';
+      cursorY = drawSectionHeading(
+        doc,
+        `Bagian 1${partLabel}: Rekapitulasi Nilai SLM, ASAS & Nilai Akhir`,
+        chunkIdx === 0 ? cursorY : cursorY + 6,
+        30
+      );
+
+      const chunkHasCols = chunk.length > 0;
+      const headRow = [
+        'No',
+        'NIS',
+        'Nama Peserta Didik',
+        ...(chunkHasCols ? chunk.map((n) => `LM${n}`) : ['SLM']),
+        ...(isLastChunk ? ['Rata\nSLM', 'ASAS', 'Nilai\nAkhir', 'KKTP', 'Status'] : []),
+      ];
+
+      const bodyRows = report.rows.map((r, idx) => [
+        idx + 1,
+        r.nis || '-',
+        r.namaLengkap,
+        ...(chunkHasCols
+          ? chunk.map((n) =>
+              r.slmScores[n]?.score !== null && r.slmScores[n]?.score !== undefined
+                ? String(r.slmScores[n].score)
+                : '-'
+            )
+          : ['-']),
+        ...(isLastChunk
+          ? [
+              r.rataSlm !== null ? String(r.rataSlm) : '-',
+              r.asas.score !== null ? String(r.asas.score) : '-',
+              r.nilaiAkhir !== null ? String(r.nilaiAkhir) : '-',
+              String(r.kktp),
+              r.status,
+            ]
+          : []),
+      ]);
+
+      const scoreFont = isWide ? 7.2 : 6.9;
+      const lmCount = chunkHasCols ? chunk.length : 1;
+      const colSpecs: PdfColSpec[] = [
+        { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
+        { fixed: isWide ? 18 : 16.5, halign: 'center' }, // NIS
+        { weight: 2.8, min: isWide ? 42 : 30, halign: 'left' }, // Nama
+        ...Array.from({ length: lmCount }, (): PdfColSpec => ({
+          weight: 0.78,
+          min: isWide ? 11.5 : 9.8,
+          max: 16,
+          halign: 'center',
+        })),
+        ...(isLastChunk
+          ? [
+              { fixed: isWide ? 13 : 11, halign: 'center' as const }, // Rata SLM
+              { fixed: isWide ? 13 : 11, halign: 'center' as const }, // ASAS
+              { fixed: isWide ? 13.5 : 11.5, halign: 'center' as const, fontStyle: 'bold' as const }, // Nilai Akhir
+              { fixed: isWide ? 12.5 : 11.5, halign: 'center' as const }, // KKTP
+              { weight: 1.45, min: isWide ? 24 : 20, max: 34, halign: 'left' as const, fontStyle: 'bold' as const }, // Status
+            ]
+          : []),
+      ];
+
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(scoreFont, isWide ? 1.4 : 1.0),
+        startY: cursorY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        colSpecs,
+        head: [cleanTableRows([headRow])[0]],
+        body: cleanTableRows(
+          bodyRows.length > 0
+            ? bodyRows
+            : [
+                [
+                  '-',
+                  '-',
+                  'Belum ada data peserta didik pada rombel ini.',
+                  ...Array(headRow.length - 3).fill('-'),
+                ],
+              ]
+        ),
+      });
+
+      cursorY = getLastTableY(doc, cursorY + 25);
+    });
+
+    // Bagian 2: TP Tertinggi & TP Terendah per Peserta Didik (roomy description columns)
+    if (report.rows.length > 0) {
+      cursorY = drawSectionHeading(
+        doc,
+        'Bagian 2: Rincian Capaian TP Tertinggi & TP Terendah Peserta Didik',
+        cursorY + 6.5,
+        34
+      );
+
+      const tpBody = report.rows.map((r, idx) => [
+        idx + 1,
+        r.namaLengkap,
+        r.nilaiAkhir !== null ? String(r.nilaiAkhir) : '-',
+        r.tpTertinggi
+          ? `${r.tpTertinggi.kodeTp} (${r.tpTertinggi.nilai}) — ${r.capaianTertinggiText}`
+          : '-',
+        r.tpTerendah
+          ? `${r.tpTerendah.kodeTp} (${r.tpTerendah.nilai}) — ${r.capaianTerendahText}`
+          : r.tpTertinggi
+            ? 'Hanya 1 TP terukur'
+            : '-',
+      ]);
+
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(isWide ? 7.2 : 6.9, isWide ? 1.6 : 1.2),
+        startY: cursorY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        colSpecs: [
+          { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
+          { weight: 1.7, min: isWide ? 38 : 30, max: 52, halign: 'left', fontStyle: 'bold' }, // Nama
+          { fixed: isWide ? 15 : 13, halign: 'center', fontStyle: 'bold' }, // NA
+          { weight: 3.1, min: 52, halign: 'left' }, // TP Tertinggi
+          { weight: 3.1, min: 52, halign: 'left' }, // TP Terendah
+        ],
+        head: [[
+          'No',
+          'Nama Peserta Didik',
+          'Nilai\nAkhir',
+          'TP Tertinggi (Kode, Skor & Deskripsi)',
+          'TP Terendah (Kode, Skor & Deskripsi)',
+        ]],
+        body: cleanTableRows(tpBody),
+        didParseCell: (data) => {
+          if (data.section === 'body' && report.rows[data.row.index]) {
+            const row = report.rows[data.row.index];
+            if (data.column.index === 3 && row.tpTertinggi) {
+              data.cell.styles.textColor = [6, 95, 70];
+            }
+            if (data.column.index === 4 && row.tpTerendah && row.tpTerendah.nilai < row.kktp) {
+              data.cell.styles.textColor = [185, 28, 28];
+            }
+          }
+        },
+      });
+
+      cursorY = getLastTableY(doc, cursorY + 25);
+    }
+  }
+
+  const afterTableY = ensureSpace(doc, cursorY + 6.5, 24);
   const { summary } = report;
 
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getSummaryRedTableStyles(isWide ? 7.4 : 6.6, isWide ? 1.6 : 1.0),
     startY: afterTableY,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { weight: 2.5, min: 36, halign: 'left', fillColor: PDF_THEME.white },
+    colSpecs: [
+      { weight: 2.3, min: 34, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 1.0, min: 14, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.0, min: 14, halign: 'center', fillColor: PDF_THEME.white },
       { weight: 1.0, min: 14, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-      { weight: 0.9, min: 13, halign: 'center', fillColor: PDF_THEME.white },
-      { weight: 0.9, min: 13, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-      { weight: 0.9, min: 13, halign: 'center', fillColor: PDF_THEME.white },
-      { weight: 1.2, min: 16, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-      { weight: 1.1, min: 15, halign: 'center', fillColor: PDF_THEME.white },
-    ]),
+      { weight: 1.0, min: 14, halign: 'center', fillColor: PDF_THEME.white },
+      { weight: 1.0, min: 14, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      { weight: 1.0, min: 14, halign: 'center', fillColor: PDF_THEME.white },
+      { weight: 1.25, min: 17, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      { weight: 1.05, min: 15, halign: 'center', fillColor: PDF_THEME.white },
+    ],
     head: [[
       'Ringkasan Nilai Akhir',
-      'Rata SLM',
-      'Rata ASAS',
-      'Rata Akhir',
+      'Rata\nSLM',
+      'Rata\nASAS',
+      'Rata\nAkhir',
       'Tertinggi',
       'Terendah',
       'Tercapai',
-      'Bimbingan / Belum',
-      '% Tuntas',
+      'Bimbingan\n/ Belum',
+      '%\nTuntas',
     ]],
     body: cleanTableRows([[
       `${summary.siswaDinilai} dari ${summary.totalSiswa} siswa (${summary.slmNumbers.length} SLM${
@@ -2512,12 +2981,7 @@ export function generateClassFinalLedgerPdf(params: {
   const { schoolProfile, ledger, paperSize, orientation = 'landscape' } = params;
   const rombel = ledger.rombel;
 
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation,
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, orientation);
 
   const contentWidth = getContentWidth(doc);
   const isWide = doc.internal.pageSize.getWidth() >= 260;
@@ -2531,7 +2995,7 @@ export function generateClassFinalLedgerPdf(params: {
       }`
     : 'Leger Nilai Akhir Kumulatif SLM + ASAS Semua Mata Pelajaran';
 
-  const startY = drawKopSurat(
+  let cursorY = drawKopSurat(
     doc,
     schoolProfile,
     'Leger Nilai Akhir Semua Mata Pelajaran (Kumulatif SLM + ASAS)',
@@ -2539,98 +3003,133 @@ export function generateClassFinalLedgerPdf(params: {
   );
 
   const subjectCols = ledger.subjectColumns;
-  const totalCols = 7 + subjectCols.length;
-  const fontSize = isWide
-    ? totalCols > 18
-      ? 6.3
-      : totalCols > 14
+  // Chunk subject columns cleanly so every subject column stays roomy (>= 13.5mm) with zero text overlap
+  const maxSubjPerTable = isWide ? 11 : 6;
+  const subjChunks: typeof subjectCols[] = [];
+  if (subjectCols.length === 0) {
+    subjChunks.push([]);
+  } else {
+    for (let i = 0; i < subjectCols.length; i += maxSubjPerTable) {
+      subjChunks.push(subjectCols.slice(i, i + maxSubjPerTable));
+    }
+  }
+
+  subjChunks.forEach((chunk, chunkIdx) => {
+    const isLastChunk = chunkIdx === subjChunks.length - 1;
+    if (subjChunks.length > 1) {
+      const rangeText = chunk.map((c) => c.subject.kodeMapel).join(', ');
+      cursorY = drawSectionHeading(
+        doc,
+        `Bagian ${chunkIdx + 1}/${subjChunks.length}: Leger Mata Pelajaran (${rangeText})${
+          isLastChunk ? ' & Peringkat Kelas' : ''
+        }`,
+        chunkIdx === 0 ? cursorY : cursorY + 6.5,
+        30
+      );
+    }
+
+    const totalCols = 3 + chunk.length + (isLastChunk ? 4 : 0);
+    const fontSize = isWide
+      ? totalCols > 15
         ? 6.8
-        : 7.4
-    : totalCols > 14
-      ? 5.6
-      : 6.2;
-  const padX = isWide ? (totalCols > 18 ? 0.9 : 1.3) : 0.7;
+        : 7.3
+      : totalCols > 11
+        ? 6.4
+        : 6.9;
+    const padX = isWide ? (totalCols > 15 ? 1.1 : 1.4) : 0.9;
 
-  const headRow = [
-    'No',
-    'NIS',
-    'Nama Peserta Didik',
-    ...subjectCols.map((c) => `${c.subject.kodeMapel}\n(${c.kktp})`),
-    'Jml',
-    'Rata\nAkhir',
-    'Tuntas',
-    'Rank',
-  ];
+    const headRow = [
+      'No',
+      'NIS',
+      'Nama Peserta Didik',
+      ...chunk.map((c) => `${c.subject.kodeMapel}\n(${c.kktp})`),
+      ...(isLastChunk ? ['Jml', 'Rata\nAkhir', 'Tuntas', 'Rank'] : []),
+    ];
 
-  const bodyRows = ledger.rows.map((r, idx) => [
-    idx + 1,
-    r.nis || '-',
-    r.namaLengkap,
-    ...subjectCols.map((c) => {
-      const val = r.scoresBySubjectId[c.subject.id]?.nilaiAkhir;
-      return val !== null && val !== undefined ? String(val) : '-';
-    }),
-    r.mapelDinilai > 0 ? String(r.jumlahNilai) : '-',
-    r.rataRataSemuaMapel !== null ? String(r.rataRataSemuaMapel) : '-',
-    r.mapelDinilai > 0 ? `${r.mapelTuntas}/${r.mapelDinilai}` : '-',
-    r.peringkat !== null ? String(r.peringkat) : '-',
-  ]);
+    const bodyRows = ledger.rows.map((r, idx) => [
+      idx + 1,
+      r.nis || '-',
+      r.namaLengkap,
+      ...chunk.map((c) => {
+        const val = r.scoresBySubjectId[c.subject.id]?.nilaiAkhir;
+        return val !== null && val !== undefined ? String(val) : '-';
+      }),
+      ...(isLastChunk
+        ? [
+            r.mapelDinilai > 0 ? String(r.jumlahNilai) : '-',
+            r.rataRataSemuaMapel !== null ? String(r.rataRataSemuaMapel) : '-',
+            r.mapelDinilai > 0 ? `${r.mapelTuntas}/${r.mapelDinilai}` : '-',
+            r.peringkat !== null ? String(r.peringkat) : '-',
+          ]
+        : []),
+    ]);
 
-  const footerAvgRow = [
-    '',
-    '',
-    'Rata-Rata Kelas per Mapel',
-    ...subjectCols.map((c) => (c.rataRataMapel !== null ? String(c.rataRataMapel) : '-')),
-    '',
-    ledger.summary.rataRataKelas > 0 ? String(ledger.summary.rataRataKelas) : '-',
-    '',
-    '',
-  ];
+    const footerAvgRow = [
+      '',
+      '',
+      'Rata-Rata Kelas per Mapel',
+      ...chunk.map((c) => (c.rataRataMapel !== null ? String(c.rataRataMapel) : '-')),
+      ...(isLastChunk
+        ? ['', ledger.summary.rataRataKelas > 0 ? String(ledger.summary.rataRataKelas) : '-', '', '']
+        : []),
+    ];
 
-  const ledgerColSpecs: PdfColSpec[] = [
-    { fixed: isWide ? 8 : 6.5, halign: 'center', fontStyle: 'bold' }, // No
-    { fixed: isWide ? 17 : 13.5, halign: 'center' }, // NIS
-    { weight: 3.2, min: isWide ? 36 : 24, max: 56, halign: 'left' }, // Nama
-    ...subjectCols.map((): PdfColSpec => ({ weight: 1.0, min: isWide ? 11 : 8, max: 18, halign: 'center' })),
-    { fixed: isWide ? 12 : 9.5, halign: 'center' }, // Jml
-    { fixed: isWide ? 13 : 10, halign: 'center', fontStyle: 'bold' }, // Rata
-    { fixed: isWide ? 13.5 : 10.5, halign: 'center' }, // Tuntas
-    { fixed: isWide ? 10 : 8, halign: 'center', fontStyle: 'bold' }, // Rank
-  ];
+    const ledgerColSpecs: PdfColSpec[] = [
+      { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
+      { fixed: isWide ? 17.5 : 15, halign: 'center' }, // NIS
+      { weight: 3.0, min: isWide ? 38 : 28, max: 58, halign: 'left' }, // Nama
+      ...chunk.map((): PdfColSpec => ({
+        weight: 1.0,
+        min: isWide ? 13.5 : 12.5,
+        max: 22,
+        halign: 'center',
+      })),
+      ...(isLastChunk
+        ? [
+            { fixed: isWide ? 13 : 10.5, halign: 'center' as const }, // Jml
+            { fixed: isWide ? 13.5 : 11, halign: 'center' as const, fontStyle: 'bold' as const }, // Rata
+            { fixed: isWide ? 14.5 : 12, halign: 'center' as const }, // Tuntas
+            { fixed: isWide ? 11 : 9.5, halign: 'center' as const, fontStyle: 'bold' as const }, // Rank
+          ]
+        : []),
+    ];
 
-  autoTable(doc, {
-    ...getPrimaryTableStyles(fontSize, padX),
-    startY,
-    margin: tableMargin,
-    tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, ledgerColSpecs),
-    head: [cleanTableRows([headRow])[0]],
-    body: cleanTableRows(bodyRows.length > 0 ? [...bodyRows, footerAvgRow] : [footerAvgRow]),
-    didParseCell: (data) => {
-      if (data.section === 'body' && data.row.index === bodyRows.length) {
-        data.cell.styles.fontStyle = 'bold';
-        data.cell.styles.fillColor = PDF_THEME.redSoftBg;
-        data.cell.styles.lineColor = PDF_THEME.redBorder;
-      }
-    },
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(fontSize, padX),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: ledgerColSpecs,
+      head: [cleanTableRows([headRow])[0]],
+      body: cleanTableRows(bodyRows.length > 0 ? [...bodyRows, footerAvgRow] : [footerAvgRow]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === bodyRows.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 25);
   });
 
-  const afterTableY = ensureSpace(doc, getLastTableY(doc, startY + 25) + 6.5, 22);
+  const afterTableY = ensureSpace(doc, cursorY + 6.5, 24);
   const { summary } = ledger;
 
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getSummaryRedTableStyles(isWide ? 7.4 : 6.7, isWide ? 1.8 : 1.1),
     startY: afterTableY,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { weight: 2.2, min: 36, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 1.2, min: 22, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.0, min: 18, halign: 'center', fillColor: PDF_THEME.white },
       { weight: 1.0, min: 18, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.0, min: 18, halign: 'center', fillColor: PDF_THEME.white },
       { weight: 1.8, min: 32, halign: 'center', fillColor: PDF_THEME.redSoftBg },
-    ]),
+    ],
     head: [[
       'Ringkasan Leger Nilai Akhir',
       'Mapel Aktif / Terisi',
@@ -2674,19 +3173,19 @@ export function generateClassFinalLedgerPdf(params: {
           : '-',
     ]);
 
-    autoTable(doc, {
-      ...getPrimaryTableStyles(isWide ? 7.0 : 6.4, isWide ? 1.6 : 1.1),
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(isWide ? 7.1 : 6.6, isWide ? 1.6 : 1.1),
       startY: tpSectionY,
       margin: tableMargin,
       tableWidth: contentWidth,
-      columnStyles: buildBalancedColumnStyles(contentWidth, [
-        { fixed: isWide ? 8.5 : 7, halign: 'center', fontStyle: 'bold' },
+      colSpecs: [
+        { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' },
         { weight: 1.7, min: isWide ? 38 : 26, max: 52, halign: 'left', fontStyle: 'bold' },
-        { fixed: isWide ? 12.5 : 10, halign: 'center' },
-        { fixed: isWide ? 13 : 10.5, halign: 'center', fontStyle: 'bold' },
-        { weight: 3.2, min: 45, halign: 'left' },
-        { weight: 3.2, min: 45, halign: 'left' },
-      ]),
+        { fixed: isWide ? 13 : 11.5, halign: 'center' },
+        { fixed: isWide ? 13.5 : 11.5, halign: 'center', fontStyle: 'bold' },
+        { weight: 3.2, min: 44, halign: 'left' },
+        { weight: 3.2, min: 44, halign: 'left' },
+      ],
       head: [[
         'No',
         'Mata Pelajaran',
@@ -2728,12 +3227,7 @@ export function generateTpExtremesPerSubjectPdf(params: {
   const { schoolProfile, ledger, paperSize, orientation = 'landscape' } = params;
   const rombel = ledger.rombel;
 
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation,
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, orientation);
 
   const contentWidth = getContentWidth(doc);
   const isWide = doc.internal.pageSize.getWidth() >= 260;
@@ -2774,22 +3268,22 @@ export function generateTpExtremesPerSubjectPdf(params: {
     col.selisihTp !== null ? String(col.selisihTp) : '-',
   ]);
 
-  autoTable(doc, {
-    ...getPrimaryTableStyles(isWide ? 7.1 : 6.4, isWide ? 1.5 : 1.0),
+  renderBalancedTable(doc, {
+    ...getPrimaryTableStyles(isWide ? 7.1 : 6.5, isWide ? 1.5 : 1.0),
     startY,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { fixed: isWide ? 8 : 6.5, halign: 'center', fontStyle: 'bold' }, // No
-      { fixed: isWide ? 14.5 : 12, halign: 'center', fontStyle: 'bold' }, // Kode
-      { weight: 1.6, min: isWide ? 34 : 24, max: 46, halign: 'left', fontStyle: 'bold' }, // Mapel
-      { fixed: isWide ? 11.5 : 9.5, halign: 'center' }, // KKTP
-      { fixed: isWide ? 11 : 9, halign: 'center' }, // Jml TP
-      { fixed: isWide ? 12.5 : 10, halign: 'center', fontStyle: 'bold' }, // Rata
-      { weight: 3.3, min: 42, halign: 'left' }, // TP Tertinggi
-      { weight: 3.3, min: 42, halign: 'left' }, // TP Terendah
-      { fixed: isWide ? 13 : 10.5, halign: 'center', fontStyle: 'bold' }, // Selisih
-    ]),
+    colSpecs: [
+      { fixed: isWide ? 8 : 7, halign: 'center', fontStyle: 'bold' }, // No
+      { fixed: isWide ? 15 : 13.5, halign: 'center', fontStyle: 'bold' }, // Kode
+      { weight: 1.55, min: isWide ? 34 : 23, max: 46, halign: 'left', fontStyle: 'bold' }, // Mapel
+      { fixed: isWide ? 12 : 11.5, halign: 'center' }, // KKTP
+      { fixed: isWide ? 11.5 : 10.5, halign: 'center' }, // Jml TP
+      { fixed: isWide ? 13 : 11.5, halign: 'center', fontStyle: 'bold' }, // Rata
+      { weight: 3.2, min: 42, halign: 'left' }, // TP Tertinggi
+      { weight: 3.2, min: 42, halign: 'left' }, // TP Terendah
+      { fixed: isWide ? 14 : 12.5, halign: 'center', fontStyle: 'bold' }, // Selisih
+    ],
     head: [[
       'No',
       'Kode',
@@ -2819,7 +3313,7 @@ export function generateTpExtremesPerSubjectPdf(params: {
     },
   });
 
-  const afterMainY = ensureSpace(doc, getLastTableY(doc, startY + 28) + 6.5, 22);
+  const afterMainY = ensureSpace(doc, getLastTableY(doc, startY + 28) + 6.5, 24);
 
   // Compute summary metrics across all subjects
   const subjectsWithTp = cols.filter((c) => c.classTpTertinggi !== null);
@@ -2865,18 +3359,18 @@ export function generateTpExtremesPerSubjectPdf(params: {
     (c) => c.classTpTerendah && c.classTpTerendah.rataNilai < c.kktp
   ).length;
 
-  autoTable(doc, {
+  renderBalancedTable(doc, {
     ...getSummaryRedTableStyles(isWide ? 7.4 : 6.8, isWide ? 1.8 : 1.2),
     startY: afterMainY,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
+    colSpecs: [
       { weight: 2.3, min: 42, halign: 'left', fillColor: PDF_THEME.white },
       { weight: 1.5, min: 28, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.5, min: 28, halign: 'center', fillColor: PDF_THEME.white },
       { weight: 1.1, min: 22, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.1, min: 22, halign: 'center', fillColor: PDF_THEME.white },
-    ]),
+    ],
     head: [[
       'Ringkasan Capaian TP Semua Mapel',
       'TP Tertinggi Terbaik',
@@ -2899,14 +3393,14 @@ export function generateTpExtremesPerSubjectPdf(params: {
 
   let finalY = getLastTableY(doc, afterMainY + 18);
 
-  // Optional Section 2: Per-Student TP Tertinggi & Terendah across subjects (chunked cleanly so columns never crowd)
+  // Optional Section 2: Per-Student TP Tertinggi & Terendah across subjects (roomy chunks so zero overlap)
   const subjectsWithStudentTp = cols.filter((c) => c.classTpTertinggi !== null);
   const studentsWithAnyTp = ledger.rows.filter((r) =>
     subjectsWithStudentTp.some((c) => r.scoresBySubjectId[c.subject.id]?.tpTertinggi !== null)
   );
 
   if (subjectsWithStudentTp.length > 0 && studentsWithAnyTp.length > 0) {
-    const maxColsPerChunk = isWide ? 8 : 5;
+    const maxColsPerChunk = isWide ? 7 : 4;
     for (let offset = 0; offset < subjectsWithStudentTp.length; offset += maxColsPerChunk) {
       const matrixCols = subjectsWithStudentTp.slice(offset, offset + maxColsPerChunk);
       const partLabel =
@@ -2939,17 +3433,17 @@ export function generateTpExtremesPerSubjectPdf(params: {
       ]);
 
       const matrixSpecs: PdfColSpec[] = [
-        { fixed: isWide ? 8.5 : 7, halign: 'center', fontStyle: 'bold' },
-        { weight: 2.0, min: isWide ? 36 : 28, max: 50, halign: 'left' },
-        ...matrixCols.map((): PdfColSpec => ({ weight: 1.2, min: 20, halign: 'center' })),
+        { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' },
+        { weight: 1.9, min: isWide ? 36 : 30, max: 50, halign: 'left' },
+        ...matrixCols.map((): PdfColSpec => ({ weight: 1.25, min: 26, halign: 'center' })),
       ];
 
-      autoTable(doc, {
-        ...getPrimaryTableStyles(isWide ? 6.6 : 6.1, isWide ? 1.2 : 0.9),
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(isWide ? 6.8 : 6.5, isWide ? 1.3 : 1.0),
         startY: sec2Y,
         margin: tableMargin,
         tableWidth: contentWidth,
-        columnStyles: buildBalancedColumnStyles(contentWidth, matrixSpecs),
+        colSpecs: matrixSpecs,
         head: [cleanTableRows([matrixHead])[0]],
         body: cleanTableRows(matrixBody),
       });
@@ -2985,12 +3479,7 @@ export function generateRombelCurriculumTargetPdf(params: {
   const { schoolProfile, report, paperSize, orientation = 'landscape' } = params;
   const rombel = report.rombel;
 
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation,
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, orientation);
 
   const contentWidth = getContentWidth(doc);
   const isWide = doc.internal.pageSize.getWidth() >= 260;
@@ -3002,15 +3491,155 @@ export function generateRombelCurriculumTargetPdf(params: {
       }  •  TP ${schoolProfile?.tahunPelajaran || rombel.tahunPelajaran} (${report.semesterLabel})`
     : `Analisis Pencapaian Target Kurikulum, Daya Serap & Taraf Serap (${report.semesterLabel})`;
 
-  const startY = drawKopSurat(
+  let cursorY = drawKopSurat(
     doc,
     schoolProfile,
     'Laporan Pencapaian Target Kurikulum, Daya Serap & Taraf Serap',
     subtitle
   );
 
-  const headRow = isWide
-    ? [
+  const { summary } = report;
+
+  if (isWide) {
+    // Landscape A4/F4: unified 15-column layout with widened numeric columns
+    const headRow = [
+      'No',
+      'Mata Pelajaran',
+      'Guru Mapel',
+      'KKTP',
+      'Target',
+      'Laksana',
+      'PTK\n(%)',
+      'Tuntas/\nSiswa',
+      'Rata\n(NR)',
+      'Tuntas\nKKTP %',
+      'Daya\nSerap %',
+      'Taraf\nSerap %',
+      'Skala\n10',
+      'Pred.',
+      'Kategori & Tindak Lanjut',
+    ];
+
+    const bodyRows = report.rows.map((r, idx) => [
+      idx + 1,
+      `${r.subject.namaMapel} (${r.subject.kodeMapel})`,
+      r.guruMapelNama,
+      String(r.kktp),
+      String(r.targetBasisCount),
+      String(r.terlaksanaBasisCount),
+      `${r.ptkPersen}%`,
+      r.siswaDinilai > 0 ? `${r.siswaTuntas}/${r.siswaDinilai}` : '-',
+      r.siswaDinilai > 0 ? String(r.nilaiRataKelas) : '-',
+      r.siswaDinilai > 0 ? `${r.ketuntasanKktpPersen}%` : '-',
+      r.siswaDinilai > 0 ? `${r.dayaSerapAcuanPersen}%` : '-',
+      r.siswaDinilai > 0 ? `${r.tarafSerapPersen}%` : '-',
+      r.siswaDinilai > 0 ? r.tarafSerapSkala10.toFixed(2) : '-',
+      r.predikat,
+      `${r.kategori} — ${r.rekomendasi}`,
+    ]);
+
+    const totalAvgRow = [
+      '',
+      'RATA-RATA / TOTAL ROMBEL',
+      '',
+      '',
+      String(summary.totalTargetBasis),
+      String(summary.totalTerlaksanaBasis),
+      `${summary.rataPtkPersen}%`,
+      `${summary.mapelTuntasKlasikal}/${summary.mapelDenganData} Mpl`,
+      String(summary.rataNilaiKelas),
+      `${summary.rataKetuntasanKktpPersen}%`,
+      `${summary.rataDayaSerapAcuanPersen}%`,
+      `${summary.rataTarafSerapPersen}%`,
+      summary.rataTarafSerapSkala10.toFixed(2),
+      summary.predikatKeseluruhan,
+      `${summary.kategoriKeseluruhan} (A:${summary.distribusiPredikat.A}, B:${summary.distribusiPredikat.B}, C:${summary.distribusiPredikat.C}, D:${summary.distribusiPredikat.D})`,
+    ];
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(6.6, 1.0),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: 7.5, halign: 'center', fontStyle: 'bold' }, // No
+        { weight: 2.0, min: 32, max: 44, halign: 'left', fontStyle: 'bold' }, // Mapel
+        { weight: 1.4, min: 22, max: 32, halign: 'left' }, // Guru
+        { fixed: 11.5, halign: 'center' }, // KKTP
+        { fixed: 12, halign: 'center' }, // Target
+        { fixed: 13.5, halign: 'center' }, // Laksana
+        { fixed: 13.5, halign: 'center', fontStyle: 'bold' }, // PTK
+        { fixed: 16.5, halign: 'center' }, // Tuntas/Siswa
+        { fixed: 12, halign: 'center' }, // NR
+        { fixed: 14.5, halign: 'center' }, // Tuntas KKTP %
+        { fixed: 15, halign: 'center', fontStyle: 'bold' }, // Daya Serap
+        { fixed: 15, halign: 'center', fontStyle: 'bold' }, // Taraf Serap
+        { fixed: 12.5, halign: 'center' }, // Skala 10
+        { fixed: 10.5, halign: 'center', fontStyle: 'bold' }, // Pred
+        { weight: 2.8, min: 40, halign: 'left', fontSize: 6.2 }, // Kategori
+      ],
+      head: [cleanTableRows([headRow])[0]],
+      body: cleanTableRows(bodyRows.length > 0 ? [...bodyRows, totalAvgRow] : [totalAvgRow]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === bodyRows.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 28);
+  } else {
+    // Portrait A4/F4: split 15 columns into 2 roomy, crystal-clear tables with ZERO horizontal squeezing
+    cursorY = drawSectionHeading(
+      doc,
+      'Bagian 1: Pencapaian Target Kurikulum (PTK) & Ketuntasan Kelas',
+      cursorY,
+      32
+    );
+
+    const part1Body = report.rows.map((r, idx) => [
+      idx + 1,
+      `${r.subject.namaMapel} (${r.subject.kodeMapel})`,
+      r.guruMapelNama,
+      String(r.kktp),
+      String(r.targetBasisCount),
+      String(r.terlaksanaBasisCount),
+      `${r.ptkPersen}%`,
+      r.siswaDinilai > 0 ? `${r.siswaTuntas}/${r.siswaDinilai}` : '-',
+      r.siswaDinilai > 0 ? String(r.nilaiRataKelas) : '-',
+    ]);
+
+    const part1Total = [
+      '',
+      'RATA-RATA / TOTAL ROMBEL',
+      '',
+      '',
+      String(summary.totalTargetBasis),
+      String(summary.totalTerlaksanaBasis),
+      `${summary.rataPtkPersen}%`,
+      `${summary.mapelTuntasKlasikal}/${summary.mapelDenganData} Mpl`,
+      String(summary.rataNilaiKelas),
+    ];
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(7.1, 1.2),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: 8, halign: 'center', fontStyle: 'bold' }, // No
+        { weight: 2.3, min: 36, halign: 'left', fontStyle: 'bold' }, // Mapel
+        { weight: 1.6, min: 26, halign: 'left' }, // Guru
+        { fixed: 12.5, halign: 'center' }, // KKTP
+        { fixed: 13.5, halign: 'center' }, // Target
+        { fixed: 14.5, halign: 'center' }, // Laksana
+        { fixed: 15, halign: 'center', fontStyle: 'bold' }, // PTK %
+        { fixed: 19, halign: 'center' }, // Tuntas / Siswa
+        { fixed: 14, halign: 'center', fontStyle: 'bold' }, // Rata NR
+      ],
+      head: [[
         'No',
         'Mata Pelajaran',
         'Guru Mapel',
@@ -3018,130 +3647,112 @@ export function generateRombelCurriculumTargetPdf(params: {
         'Target',
         'Laksana',
         'PTK\n(%)',
-        'Tuntas/\nSiswa',
+        'Tuntas /\nSiswa',
         'Rata\n(NR)',
+      ]],
+      body: cleanTableRows(part1Body.length > 0 ? [...part1Body, part1Total] : [part1Total]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === part1Body.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 28) + 6.5;
+
+    cursorY = drawSectionHeading(
+      doc,
+      'Bagian 2: Analisis Daya Serap, Taraf Serap & Tindak Lanjut',
+      cursorY,
+      34
+    );
+
+    const part2Body = report.rows.map((r, idx) => [
+      idx + 1,
+      `${r.subject.namaMapel} (${r.subject.kodeMapel})`,
+      r.siswaDinilai > 0 ? `${r.ketuntasanKktpPersen}%` : '-',
+      r.siswaDinilai > 0 ? `${r.dayaSerapAcuanPersen}%` : '-',
+      r.siswaDinilai > 0 ? `${r.tarafSerapPersen}%` : '-',
+      r.siswaDinilai > 0 ? r.tarafSerapSkala10.toFixed(2) : '-',
+      r.predikat,
+      `${r.kategori} — ${r.rekomendasi}`,
+    ]);
+
+    const part2Total = [
+      '',
+      'RATA-RATA / TOTAL ROMBEL',
+      `${summary.rataKetuntasanKktpPersen}%`,
+      `${summary.rataDayaSerapAcuanPersen}%`,
+      `${summary.rataTarafSerapPersen}%`,
+      summary.rataTarafSerapSkala10.toFixed(2),
+      summary.predikatKeseluruhan,
+      `${summary.kategoriKeseluruhan} (A:${summary.distribusiPredikat.A}, B:${summary.distribusiPredikat.B}, C:${summary.distribusiPredikat.C}, D:${summary.distribusiPredikat.D})`,
+    ];
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(7.0, 1.15),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: 8, halign: 'center', fontStyle: 'bold' }, // No
+        { weight: 1.9, min: 32, halign: 'left', fontStyle: 'bold' }, // Mapel
+        { fixed: 16, halign: 'center' }, // Tuntas KKTP %
+        { fixed: 16, halign: 'center', fontStyle: 'bold' }, // Daya Serap %
+        { fixed: 16, halign: 'center', fontStyle: 'bold' }, // Taraf Serap %
+        { fixed: 13.5, halign: 'center' }, // Skala 10
+        { fixed: 12, halign: 'center', fontStyle: 'bold' }, // Predikat
+        { weight: 2.8, min: 46, halign: 'left' }, // Kategori & Tindak Lanjut
+      ],
+      head: [[
+        'No',
+        'Mata Pelajaran',
         'Tuntas\nKKTP %',
         'Daya\nSerap %',
         'Taraf\nSerap %',
         'Skala\n10',
         'Pred.',
         'Kategori & Tindak Lanjut',
-      ]
-    : [
-        'No',
-        'Mapel',
-        'Guru',
-        'KKTP',
-        'Tgt',
-        'Lks',
-        'PTK%',
-        'Tnt/S',
-        'NR',
-        'KKTP%',
-        'DS%',
-        'TS%',
-        'Sk.10',
-        'Pr.',
-        'Kategori & Tindak Lanjut',
-      ];
+      ]],
+      body: cleanTableRows(part2Body.length > 0 ? [...part2Body, part2Total] : [part2Total]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === part2Body.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
 
-  const bodyRows = report.rows.map((r, idx) => [
-    idx + 1,
-    `${r.subject.namaMapel} (${r.subject.kodeMapel})`,
-    r.guruMapelNama,
-    String(r.kktp),
-    String(r.targetBasisCount),
-    String(r.terlaksanaBasisCount),
-    `${r.ptkPersen}%`,
-    r.siswaDinilai > 0 ? `${r.siswaTuntas}/${r.siswaDinilai}` : '-',
-    r.siswaDinilai > 0 ? String(r.nilaiRataKelas) : '-',
-    r.siswaDinilai > 0 ? `${r.ketuntasanKktpPersen}%` : '-',
-    r.siswaDinilai > 0 ? `${r.dayaSerapAcuanPersen}%` : '-',
-    r.siswaDinilai > 0 ? `${r.tarafSerapPersen}%` : '-',
-    r.siswaDinilai > 0 ? r.tarafSerapSkala10.toFixed(2) : '-',
-    r.predikat,
-    `${r.kategori} — ${r.rekomendasi}`,
-  ]);
+    cursorY = getLastTableY(doc, cursorY + 28);
+  }
 
-  const { summary } = report;
-  const totalAvgRow = [
-    '',
-    'RATA-RATA / TOTAL ROMBEL',
-    '',
-    '',
-    String(summary.totalTargetBasis),
-    String(summary.totalTerlaksanaBasis),
-    `${summary.rataPtkPersen}%`,
-    `${summary.mapelTuntasKlasikal}/${summary.mapelDenganData} Mpl`,
-    String(summary.rataNilaiKelas),
-    `${summary.rataKetuntasanKktpPersen}%`,
-    `${summary.rataDayaSerapAcuanPersen}%`,
-    `${summary.rataTarafSerapPersen}%`,
-    summary.rataTarafSerapSkala10.toFixed(2),
-    summary.predikatKeseluruhan,
-    `${summary.kategoriKeseluruhan} (A:${summary.distribusiPredikat.A}, B:${summary.distribusiPredikat.B}, C:${summary.distribusiPredikat.C}, D:${summary.distribusiPredikat.D})`,
-  ];
+  const afterTableY = ensureSpace(doc, cursorY + 6.5, 24);
 
-  const mainFont = isWide ? 6.6 : 5.5;
-  const mainPadX = isWide ? 1.1 : 0.65;
-
-  autoTable(doc, {
-    ...getPrimaryTableStyles(mainFont, mainPadX),
-    startY,
-    margin: tableMargin,
-    tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { fixed: isWide ? 7.2 : 6, halign: 'center', fontStyle: 'bold' }, // No
-      { weight: 2.1, min: isWide ? 34 : 21, max: 44, halign: 'left', fontStyle: 'bold' }, // Mapel
-      { weight: 1.5, min: isWide ? 24 : 15, max: 32, halign: 'left' }, // Guru
-      { fixed: isWide ? 10 : 7.8, halign: 'center' }, // KKTP
-      { fixed: isWide ? 11 : 7.5, halign: 'center' }, // Target
-      { fixed: isWide ? 12.5 : 7.5, halign: 'center' }, // Laksana
-      { fixed: isWide ? 12.5 : 9.2, halign: 'center', fontStyle: 'bold' }, // PTK
-      { fixed: isWide ? 13.5 : 9.8, halign: 'center' }, // Tuntas/Siswa
-      { fixed: isWide ? 11 : 8, halign: 'center' }, // NR
-      { fixed: isWide ? 13 : 9.5, halign: 'center' }, // Tuntas KKTP %
-      { fixed: isWide ? 13.5 : 9.5, halign: 'center', fontStyle: 'bold' }, // Daya Serap
-      { fixed: isWide ? 13.5 : 9.5, halign: 'center', fontStyle: 'bold' }, // Taraf Serap
-      { fixed: isWide ? 11 : 8.5, halign: 'center' }, // Skala 10
-      { fixed: isWide ? 9.5 : 6.8, halign: 'center', fontStyle: 'bold' }, // Pred
-      { weight: 3.1, min: isWide ? 44 : 26, halign: 'left', fontSize: isWide ? 6.2 : 5.3 }, // Kategori
-    ]),
-    head: [cleanTableRows([headRow])[0]],
-    body: cleanTableRows(bodyRows.length > 0 ? [...bodyRows, totalAvgRow] : [totalAvgRow]),
-    didParseCell: (data) => {
-      if (data.section === 'body' && data.row.index === bodyRows.length) {
-        data.cell.styles.fontStyle = 'bold';
-        data.cell.styles.fillColor = PDF_THEME.redSoftBg;
-        data.cell.styles.lineColor = PDF_THEME.redBorder;
-      }
-    },
-  });
-
-  const afterTableY = ensureSpace(doc, getLastTableY(doc, startY + 28) + 6, 22);
-
-  autoTable(doc, {
-    ...getSummaryRedTableStyles(isWide ? 7.3 : 6.5, isWide ? 1.6 : 1.0),
+  renderBalancedTable(doc, {
+    ...getSummaryRedTableStyles(isWide ? 7.3 : 6.6, isWide ? 1.6 : 1.0),
     startY: afterTableY,
     margin: tableMargin,
     tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { weight: 2.5, min: 40, halign: 'left', fillColor: PDF_THEME.white },
-      { weight: 0.9, min: 15, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+    colSpecs: [
+      { weight: 2.4, min: 38, halign: 'left', fillColor: PDF_THEME.white },
+      { weight: 0.95, min: 15, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.white },
       { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.0, min: 16, halign: 'center', fillColor: PDF_THEME.white },
-      { weight: 1.3, min: 22, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      { weight: 1.35, min: 22, halign: 'center', fillColor: PDF_THEME.redSoftBg },
       { weight: 1.5, min: 24, halign: 'center', fillColor: PDF_THEME.white },
-    ]),
+    ],
     head: [[
       'Ringkasan Capaian Kurikulum Rombel',
-      'Rata PTK',
-      'Rata Nilai (NR)',
-      'Tuntas KKTP',
-      'Daya Serap',
-      'Taraf Serap',
-      'Predikat Mutu',
+      'Rata\nPTK',
+      'Rata\nNilai (NR)',
+      'Tuntas\nKKTP',
+      'Daya\nSerap',
+      'Taraf\nSerap',
+      'Predikat\nMutu',
     ]],
     body: cleanTableRows([[
       `${summary.mapelDenganData} dari ${summary.totalMapelAktif} Mapel terukur (${summary.mapelTuntasKlasikal} tuntas klasikal >= 85%)`,
@@ -3190,12 +3801,7 @@ export function generateSchoolCurriculumTargetPdf(params: {
   orientation?: PaperOrientation;
 }): void {
   const { schoolProfile, report, paperSize, orientation = 'landscape' } = params;
-  const format = getPaperDimensionsMm(paperSize);
-  const doc = new jsPDF({
-    orientation,
-    unit: 'mm',
-    format,
-  });
+  const doc = createPdfDoc(paperSize, orientation);
 
   const contentWidth = getContentWidth(doc);
   const isWide = doc.internal.pageSize.getWidth() >= 260;
@@ -3205,15 +3811,140 @@ export function generateSchoolCurriculumTargetPdf(params: {
     report.summary.totalMapel
   } Mapel)  •  TP ${schoolProfile?.tahunPelajaran || '2026/2027'} (${report.semesterLabel})`;
 
-  const startY = drawKopSurat(
+  let cursorY = drawKopSurat(
     doc,
     schoolProfile,
     'Rekapitulasi Pencapaian Target Kurikulum, Daya Serap & Taraf Serap Sekolah',
     subtitle
   );
 
-  const headRow = isWide
-    ? [
+  const { summary } = report;
+
+  if (isWide) {
+    const headRow = [
+      'No',
+      'Mata Pelajaran',
+      'Rombel\nTerisi',
+      'Target',
+      'Laksana',
+      'Rata\nPTK %',
+      'Rata\nNR',
+      'Tuntas\nKKTP %',
+      'Daya\nSerap %',
+      'Taraf\nSerap %',
+      'Skala\n10',
+      'Pred.',
+      'Kategori & Rekomendasi',
+    ];
+
+    const bodyRows = report.subjectRows.map((s, idx) => [
+      idx + 1,
+      `${s.subject.namaMapel} (${s.subject.kodeMapel})`,
+      `${s.jumlahRombelTerisi}/${s.jumlahRombelAktif}`,
+      String(s.totalTargetBasis),
+      String(s.totalTerlaksanaBasis),
+      `${s.rataPtkPersen}%`,
+      s.jumlahRombelTerisi > 0 ? String(s.rataNilaiKelas) : '-',
+      s.jumlahRombelTerisi > 0 ? `${s.rataKetuntasanKktpPersen}%` : '-',
+      s.jumlahRombelTerisi > 0 ? `${s.rataDayaSerapAcuanPersen}%` : '-',
+      s.jumlahRombelTerisi > 0 ? `${s.rataTarafSerapPersen}%` : '-',
+      s.jumlahRombelTerisi > 0 ? s.rataTarafSerapSkala10.toFixed(2) : '-',
+      s.predikat,
+      `${s.kategori} — ${s.rekomendasi}`,
+    ]);
+
+    const totalRow = [
+      '',
+      'RATA-RATA SATUAN PENDIDIKAN',
+      `${summary.mapelTerukur}/${summary.totalMapel}`,
+      '',
+      '',
+      `${summary.rataPtkSekolah}%`,
+      String(summary.rataNilaiSekolah),
+      `${summary.rataKetuntasanSekolah}%`,
+      `${summary.rataDayaSerapSekolah}%`,
+      `${summary.rataTarafSerapSekolah}%`,
+      summary.rataTarafSerapSkala10.toFixed(2),
+      summary.predikatSekolah,
+      `${summary.kategoriSekolah} (A:${summary.distribusiPredikat.A}, B:${summary.distribusiPredikat.B}, C:${summary.distribusiPredikat.C}, D:${summary.distribusiPredikat.D})`,
+    ];
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(6.8, 1.15),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: 8, halign: 'center', fontStyle: 'bold' }, // No
+        { weight: 2.1, min: 38, max: 52, halign: 'left', fontStyle: 'bold' }, // Mapel
+        { fixed: 15.5, halign: 'center' }, // Rombel Terisi
+        { fixed: 12.5, halign: 'center' }, // Target
+        { fixed: 14, halign: 'center' }, // Laksana
+        { fixed: 14.5, halign: 'center', fontStyle: 'bold' }, // PTK
+        { fixed: 13, halign: 'center' }, // NR
+        { fixed: 15, halign: 'center' }, // Tuntas KKTP
+        { fixed: 15.5, halign: 'center', fontStyle: 'bold' }, // Daya Serap
+        { fixed: 15.5, halign: 'center', fontStyle: 'bold' }, // Taraf Serap
+        { fixed: 12.5, halign: 'center' }, // Skala 10
+        { fixed: 11, halign: 'center', fontStyle: 'bold' }, // Pred
+        { weight: 3.0, min: 46, halign: 'left', fontSize: 6.4 }, // Kategori
+      ],
+      head: [cleanTableRows([headRow])[0]],
+      body: cleanTableRows(bodyRows.length > 0 ? [...bodyRows, totalRow] : [totalRow]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === bodyRows.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 28);
+  } else {
+    // Portrait A4/F4: split 13 columns into 2 roomy tables
+    cursorY = drawSectionHeading(
+      doc,
+      'Bagian 1: Rekapitulasi Target Kurikulum & Rata-Rata Nilai Sekolah',
+      cursorY,
+      32
+    );
+
+    const part1Body = report.subjectRows.map((s, idx) => [
+      idx + 1,
+      `${s.subject.namaMapel} (${s.subject.kodeMapel})`,
+      `${s.jumlahRombelTerisi}/${s.jumlahRombelAktif}`,
+      String(s.totalTargetBasis),
+      String(s.totalTerlaksanaBasis),
+      `${s.rataPtkPersen}%`,
+      s.jumlahRombelTerisi > 0 ? String(s.rataNilaiKelas) : '-',
+    ]);
+
+    const part1Total = [
+      '',
+      'RATA-RATA SATUAN PENDIDIKAN',
+      `${summary.mapelTerukur}/${summary.totalMapel}`,
+      '',
+      '',
+      `${summary.rataPtkSekolah}%`,
+      String(summary.rataNilaiSekolah),
+    ];
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(7.4, 1.4),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: 9, halign: 'center', fontStyle: 'bold' }, // No
+        { weight: 3.0, min: 52, halign: 'left', fontStyle: 'bold' }, // Mapel
+        { fixed: 21, halign: 'center' }, // Rombel Terisi
+        { fixed: 17, halign: 'center' }, // Target
+        { fixed: 18, halign: 'center' }, // Laksana
+        { fixed: 19, halign: 'center', fontStyle: 'bold' }, // Rata PTK %
+        { fixed: 17, halign: 'center', fontStyle: 'bold' }, // Rata NR
+      ],
+      head: [[
         'No',
         'Mata Pelajaran',
         'Rombel\nTerisi',
@@ -3221,94 +3952,87 @@ export function generateSchoolCurriculumTargetPdf(params: {
         'Laksana',
         'Rata\nPTK %',
         'Rata\nNR',
+      ]],
+      body: cleanTableRows(part1Body.length > 0 ? [...part1Body, part1Total] : [part1Total]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === part1Body.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 28) + 6.5;
+
+    cursorY = drawSectionHeading(
+      doc,
+      'Bagian 2: Rekapitulasi Daya Serap, Taraf Serap & Rekomendasi Sekolah',
+      cursorY,
+      34
+    );
+
+    const part2Body = report.subjectRows.map((s, idx) => [
+      idx + 1,
+      `${s.subject.namaMapel} (${s.subject.kodeMapel})`,
+      s.jumlahRombelTerisi > 0 ? `${s.rataKetuntasanKktpPersen}%` : '-',
+      s.jumlahRombelTerisi > 0 ? `${s.rataDayaSerapAcuanPersen}%` : '-',
+      s.jumlahRombelTerisi > 0 ? `${s.rataTarafSerapPersen}%` : '-',
+      s.jumlahRombelTerisi > 0 ? s.rataTarafSerapSkala10.toFixed(2) : '-',
+      s.predikat,
+      `${s.kategori} — ${s.rekomendasi}`,
+    ]);
+
+    const part2Total = [
+      '',
+      'RATA-RATA SATUAN PENDIDIKAN',
+      `${summary.rataKetuntasanSekolah}%`,
+      `${summary.rataDayaSerapSekolah}%`,
+      `${summary.rataTarafSerapSekolah}%`,
+      summary.rataTarafSerapSkala10.toFixed(2),
+      summary.predikatSekolah,
+      `${summary.kategoriSekolah} (A:${summary.distribusiPredikat.A}, B:${summary.distribusiPredikat.B}, C:${summary.distribusiPredikat.C}, D:${summary.distribusiPredikat.D})`,
+    ];
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(7.0, 1.15),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: 8, halign: 'center', fontStyle: 'bold' }, // No
+        { weight: 1.9, min: 32, halign: 'left', fontStyle: 'bold' }, // Mapel
+        { fixed: 16, halign: 'center' }, // Tuntas KKTP %
+        { fixed: 16, halign: 'center', fontStyle: 'bold' }, // Daya Serap %
+        { fixed: 16, halign: 'center', fontStyle: 'bold' }, // Taraf Serap %
+        { fixed: 13.5, halign: 'center' }, // Skala 10
+        { fixed: 12, halign: 'center', fontStyle: 'bold' }, // Pred
+        { weight: 2.8, min: 46, halign: 'left' }, // Kategori & Rekomendasi
+      ],
+      head: [[
+        'No',
+        'Mata Pelajaran',
         'Tuntas\nKKTP %',
         'Daya\nSerap %',
         'Taraf\nSerap %',
         'Skala\n10',
         'Pred.',
         'Kategori & Rekomendasi',
-      ]
-    : [
-        'No',
-        'Mata Pelajaran',
-        'Rmb',
-        'Tgt',
-        'Lks',
-        'PTK%',
-        'NR',
-        'KKTP%',
-        'DS%',
-        'TS%',
-        'Sk.10',
-        'Pr.',
-        'Kategori & Rekomendasi',
-      ];
+      ]],
+      body: cleanTableRows(part2Body.length > 0 ? [...part2Body, part2Total] : [part2Total]),
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === part2Body.length) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+        }
+      },
+    });
 
-  const bodyRows = report.subjectRows.map((s, idx) => [
-    idx + 1,
-    `${s.subject.namaMapel} (${s.subject.kodeMapel})`,
-    `${s.jumlahRombelTerisi}/${s.jumlahRombelAktif}`,
-    String(s.totalTargetBasis),
-    String(s.totalTerlaksanaBasis),
-    `${s.rataPtkPersen}%`,
-    s.jumlahRombelTerisi > 0 ? String(s.rataNilaiKelas) : '-',
-    s.jumlahRombelTerisi > 0 ? `${s.rataKetuntasanKktpPersen}%` : '-',
-    s.jumlahRombelTerisi > 0 ? `${s.rataDayaSerapAcuanPersen}%` : '-',
-    s.jumlahRombelTerisi > 0 ? `${s.rataTarafSerapPersen}%` : '-',
-    s.jumlahRombelTerisi > 0 ? s.rataTarafSerapSkala10.toFixed(2) : '-',
-    s.predikat,
-    `${s.kategori} — ${s.rekomendasi}`,
-  ]);
+    cursorY = getLastTableY(doc, cursorY + 28);
+  }
 
-  const { summary } = report;
-  const totalRow = [
-    '',
-    'RATA-RATA SATUAN PENDIDIKAN',
-    `${summary.mapelTerukur}/${summary.totalMapel}`,
-    '',
-    '',
-    `${summary.rataPtkSekolah}%`,
-    String(summary.rataNilaiSekolah),
-    `${summary.rataKetuntasanSekolah}%`,
-    `${summary.rataDayaSerapSekolah}%`,
-    `${summary.rataTarafSerapSekolah}%`,
-    summary.rataTarafSerapSkala10.toFixed(2),
-    summary.predikatSekolah,
-    `${summary.kategoriSekolah} (A:${summary.distribusiPredikat.A}, B:${summary.distribusiPredikat.B}, C:${summary.distribusiPredikat.C}, D:${summary.distribusiPredikat.D})`,
-  ];
-
-  autoTable(doc, {
-    ...getPrimaryTableStyles(isWide ? 6.8 : 5.8, isWide ? 1.2 : 0.75),
-    startY,
-    margin: tableMargin,
-    tableWidth: contentWidth,
-    columnStyles: buildBalancedColumnStyles(contentWidth, [
-      { fixed: isWide ? 7.8 : 6.2, halign: 'center', fontStyle: 'bold' }, // No
-      { weight: 2.2, min: isWide ? 38 : 26, max: 52, halign: 'left', fontStyle: 'bold' }, // Mapel
-      { fixed: isWide ? 14 : 9.5, halign: 'center' }, // Rombel Terisi
-      { fixed: isWide ? 11.5 : 8.5, halign: 'center' }, // Target
-      { fixed: isWide ? 13 : 8.5, halign: 'center' }, // Laksana
-      { fixed: isWide ? 13.5 : 10, halign: 'center', fontStyle: 'bold' }, // PTK
-      { fixed: isWide ? 12 : 9, halign: 'center' }, // NR
-      { fixed: isWide ? 13.5 : 10.5, halign: 'center' }, // Tuntas KKTP
-      { fixed: isWide ? 14.5 : 10.5, halign: 'center', fontStyle: 'bold' }, // Daya Serap
-      { fixed: isWide ? 14.5 : 10.5, halign: 'center', fontStyle: 'bold' }, // Taraf Serap
-      { fixed: isWide ? 11.5 : 9, halign: 'center' }, // Skala 10
-      { fixed: isWide ? 10 : 7.5, halign: 'center', fontStyle: 'bold' }, // Pred
-      { weight: 3.1, min: isWide ? 48 : 30, halign: 'left', fontSize: isWide ? 6.4 : 5.5 }, // Kategori
-    ]),
-    head: [cleanTableRows([headRow])[0]],
-    body: cleanTableRows(bodyRows.length > 0 ? [...bodyRows, totalRow] : [totalRow]),
-    didParseCell: (data) => {
-      if (data.section === 'body' && data.row.index === bodyRows.length) {
-        data.cell.styles.fontStyle = 'bold';
-        data.cell.styles.fillColor = PDF_THEME.redSoftBg;
-        data.cell.styles.lineColor = PDF_THEME.redBorder;
-      }
-    },
-  });
-
-  let finalY = getLastTableY(doc, startY + 28) + 4.5;
+  let finalY = cursorY + 4.5;
 
   const regNote =
     `Dasar Regulasi: PP 57/2021 jo. PP 4/2022 (SNP), Permendikbudristek 16/2022, Permendikbudristek 21/2022 (KKTP), Permendikbudristek 12/2024 & PPA BSKAP 2024. ` +
@@ -3319,14 +4043,12 @@ export function generateSchoolCurriculumTargetPdf(params: {
     finalY
   );
 
-  drawSignatureBlock(doc, schoolProfile, finalY, {
-    roleLabel: 'Manajer Kurikulum',
-    nama: schoolProfile?.manajerKurikulum || '',
-    nbm: schoolProfile?.nbmManajerKurikulum || '',
-  });
+  // Clean 2-column school-level sign-off (Kepala Sekolah & National Curriculum Manager, no duplicate)
+  drawSignatureBlock(doc, schoolProfile, finalY);
   addPageFooters(doc, paperSize);
 
   doc.save(`Rekap_Target_DayaSerap_TarafSerap_Sekolah_${paperSize}.pdf`);
 }
+
 
 

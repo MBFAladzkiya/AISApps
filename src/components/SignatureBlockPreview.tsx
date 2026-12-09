@@ -35,19 +35,22 @@ const PX_PER_MM = 2.75;
 
 function renderSignatureImage(
   asset: SignatureAssetConfig | null | undefined,
-  altText: string
+  altText: string,
+  compact: boolean
 ): React.ReactNode {
   if (!asset || !asset.imageDataUrl) return null;
-  const widthPx = Math.round(asset.widthMm * PX_PER_MM);
-  const offsetXPx = Math.round(asset.offsetXMm * PX_PER_MM);
-  const offsetYPx = Math.round(asset.offsetYMm * PX_PER_MM);
+  const widthPx = Math.min(compact ? 120 : 156, Math.max(36, Math.round(asset.widthMm * PX_PER_MM)));
+  const offsetXPx = Math.round(Math.max(-8, Math.min(8, asset.offsetXMm)) * PX_PER_MM);
+  const offsetYPx = Math.round(Math.max(-3.5, Math.min(3.5, asset.offsetYMm)) * PX_PER_MM);
 
   return (
     <img
       src={asset.imageDataUrl}
       alt={altText}
       referrerPolicy="no-referrer"
-      className="pointer-events-none select-none object-contain max-h-[68px]"
+      className={`pointer-events-none select-none object-contain relative z-10 ${
+        compact ? 'max-h-[48px]' : 'max-h-[64px]'
+      }`}
       style={{
         width: `${widthPx}px`,
         transform: `translate(${offsetXPx}px, ${offsetYPx}px)`,
@@ -56,22 +59,26 @@ function renderSignatureImage(
   );
 }
 
-function renderStampImage(stamp: StampAssetConfig | null | undefined): React.ReactNode {
+function renderStampImage(
+  stamp: StampAssetConfig | null | undefined,
+  compact: boolean
+): React.ReactNode {
   if (!stamp || !stamp.enabled || !stamp.imageDataUrl) return null;
-  const sizePx = Math.round(stamp.sizeMm * PX_PER_MM);
-  const offsetXPx = Math.round(stamp.offsetXMm * PX_PER_MM);
-  const offsetYPx = Math.round(stamp.offsetYMm * PX_PER_MM);
+  const maxMm = compact ? 28 : 34;
+  const sizePx = Math.round(Math.max(15, Math.min(maxMm, stamp.sizeMm)) * PX_PER_MM);
+  const offsetXPx = Math.round(Math.max(-12, Math.min(12, stamp.offsetXMm)) * PX_PER_MM);
+  const offsetYPx = Math.round(Math.max(-5, Math.min(5, stamp.offsetYMm)) * PX_PER_MM);
 
   return (
     <img
       src={stamp.imageDataUrl}
       alt="Stempel / Cap Sekolah"
       referrerPolicy="no-referrer"
-      className="pointer-events-none select-none object-contain absolute left-1/2 top-1/2 mix-blend-multiply"
+      className="pointer-events-none select-none object-contain absolute left-1/2 top-1/2 z-0 mix-blend-multiply"
       style={{
         width: `${sizePx}px`,
         maxHeight: `${sizePx}px`,
-        opacity: Math.max(0.1, Math.min(1, stamp.opacity)),
+        opacity: Math.max(0.1, Math.min(0.85, stamp.opacity)),
         transform: `translate(calc(-50% + ${offsetXPx}px), calc(-50% + ${offsetYPx}px))`,
       }}
     />
@@ -118,7 +125,7 @@ export const SignatureBlockPreview: React.FC<SignatureBlockPreviewProps> = ({
     Boolean(stampAsset.imageDataUrl) &&
     (stampAsset.target === 'kurikulum' || stampAsset.target === 'both');
 
-  const sigSlotClass = compact ? 'h-[56px]' : 'h-[76px]';
+  const sigSlotClass = compact ? 'h-[60px] my-1' : 'h-[78px] my-1';
 
   return (
     <div
@@ -131,7 +138,7 @@ export const SignatureBlockPreview: React.FC<SignatureBlockPreviewProps> = ({
         } gap-4 text-center items-start`}
       >
         {/* Left: Kepala Sekolah */}
-        <div>
+        <div className="min-w-0 px-1">
           {/* Spacer aligns "Mengetahui, Kepala Sekolah" with right column's role line */}
           <p className="invisible select-none mb-2" aria-hidden="true">
             &nbsp;
@@ -139,69 +146,70 @@ export const SignatureBlockPreview: React.FC<SignatureBlockPreviewProps> = ({
           <p className="invisible select-none" aria-hidden="true">
             &nbsp;
           </p>
-          <p>Mengetahui, Kepala Sekolah</p>
+          <p className="relative z-10 break-words">Mengetahui, Kepala Sekolah</p>
           <div className={`relative ${sigSlotClass} flex items-center justify-center overflow-visible`}>
-            {isDigital && renderSignatureImage(kepsekAsset, 'Tanda tangan Kepala Sekolah')}
-            {stampOnKepsek && renderStampImage(stampAsset)}
+            {stampOnKepsek && renderStampImage(stampAsset, compact)}
+            {isDigital && renderSignatureImage(kepsekAsset, 'Tanda tangan Kepala Sekolah', compact)}
           </div>
-          <p className="font-bold leading-snug">
+          <p className="relative z-10 font-bold leading-snug break-words">
             {schoolProfile?.kepalaSekolah || '......................................'}
           </p>
-          <p className="mt-1">NBM. {schoolProfile?.nbmKepalaSekolah || '-'}</p>
+          <p className="relative z-10 mt-1 break-words">NBM. {schoolProfile?.nbmKepalaSekolah || '-'}</p>
         </div>
 
         {/* Center: National Curriculum Manager / Manajer Kurikulum (when 3 columns) */}
         {showThirdSigner && (
-          <div>
+          <div className="min-w-0 px-1">
             <p className="invisible select-none mb-2" aria-hidden="true">
               &nbsp;
             </p>
-            <p>Memeriksa,</p>
-            <p>National Curriculum Manager</p>
+            <p className="relative z-10">Memeriksa,</p>
+            <p className="relative z-10 break-words">National Curriculum Manager</p>
             <div className={`relative ${sigSlotClass} flex items-center justify-center overflow-visible`}>
+              {stampOnKurikulum && renderStampImage(stampAsset, compact)}
               {isDigital &&
-                renderSignatureImage(kurikulumAsset, 'Tanda tangan National Curriculum Manager')}
-              {stampOnKurikulum && renderStampImage(stampAsset)}
+                renderSignatureImage(kurikulumAsset, 'Tanda tangan National Curriculum Manager', compact)}
             </div>
-            <p className="font-bold leading-snug">
+            <p className="relative z-10 font-bold leading-snug break-words">
               {schoolProfile?.manajerKurikulum || '......................................'}
             </p>
-            <p className="mt-1">NBM. {schoolProfile?.nbmManajerKurikulum || '-'}</p>
+            <p className="relative z-10 mt-1 break-words">NBM. {schoolProfile?.nbmManajerKurikulum || '-'}</p>
           </div>
         )}
 
         {/* Right: Guru Mapel / Wali Kelas OR National Curriculum Manager (2-column mode) */}
-        <div>
-          <p className="mb-2">
+        <div className="min-w-0 px-1">
+          <p className="relative z-10 mb-2 break-words">
             {schoolProfile?.tempatTanggalRapor || 'Wonosobo, 19 Desember 2026'}
           </p>
           {showThirdSigner ? (
             <>
-              <p>Penyusun,</p>
-              <p>{thirdSignerRole.replace(/^Penyusun,\s*/i, '')}</p>
+              <p className="relative z-10">Penyusun,</p>
+              <p className="relative z-10 break-words">{thirdSignerRole.replace(/^Penyusun,\s*/i, '')}</p>
             </>
           ) : (
             <>
-              <p>Menyetujui,</p>
-              <p>National Curriculum Manager</p>
+              <p className="relative z-10">Menyetujui,</p>
+              <p className="relative z-10 break-words">National Curriculum Manager</p>
             </>
           )}
           <div className={`relative ${sigSlotClass} flex items-center justify-center overflow-visible`}>
+            {!showThirdSigner && stampOnKurikulum && renderStampImage(stampAsset, compact)}
             {isDigital &&
               (showThirdSigner
-                ? renderSignatureImage(resolvedTeacherAsset, 'Tanda tangan Guru / Wali Kelas')
+                ? renderSignatureImage(resolvedTeacherAsset, 'Tanda tangan Guru / Wali Kelas', compact)
                 : renderSignatureImage(
                     kurikulumAsset,
-                    'Tanda tangan National Curriculum Manager'
+                    'Tanda tangan National Curriculum Manager',
+                    compact
                   ))}
-            {!showThirdSigner && stampOnKurikulum && renderStampImage(stampAsset)}
           </div>
-          <p className="font-bold leading-snug">
+          <p className="relative z-10 font-bold leading-snug break-words">
             {showThirdSigner
               ? thirdSignerName || '......................................'
               : schoolProfile?.manajerKurikulum || '......................................'}
           </p>
-          <p className="mt-1">
+          <p className="relative z-10 mt-1 break-words">
             NBM.{' '}
             {showThirdSigner
               ? thirdSignerNbm || '-'
