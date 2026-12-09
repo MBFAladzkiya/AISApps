@@ -37,8 +37,8 @@ const QUESTION_TYPE_META: {
   defaultMax: number;
 }[] = [
   { key: 'pgSederhana', label: 'Pilihan ganda sederhana', short: 'PGS', defaultMax: 1 },
-  { key: 'pgKategori', label: 'Pilihan ganda kategori', short: 'PGK', defaultMax: 2 },
-  { key: 'mamc', label: 'MAMC', short: 'MAMC', defaultMax: 3 },
+  { key: 'pgKategori', label: 'Pilihan ganda kategori', short: 'PGK', defaultMax: 3 },
+  { key: 'mamc', label: 'Pilihan ganda kompleks', short: 'PGKom', defaultMax: 3 },
   { key: 'esay', label: 'Esay', short: 'ES', defaultMax: 3 },
   { key: 'uraian', label: 'Uraian', short: 'UR', defaultMax: 5 },
 ];
@@ -121,6 +121,17 @@ function formatScoreNum(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
+function getEffectiveCellScore(
+  row: Record<string, number> | undefined,
+  q: QuestionItem
+): number {
+  const explicit = row?.[String(q.no)];
+  if (explicit !== undefined && Number.isFinite(explicit)) {
+    return Math.max(0, Math.min(q.skorMax, explicit));
+  }
+  return q.skorMax;
+}
+
 export const InputButirSoalModule: React.FC = () => {
   const {
     schoolProfile,
@@ -153,6 +164,7 @@ export const InputButirSoalModule: React.FC = () => {
   const [guruMapelNbm, setGuruMapelNbm] = useState<string>('');
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editingCell, setEditingCell] = useState<{ key: string; value: string } | null>(null);
 
   // Refs for keyboard arrow navigation in spreadsheet grid
   const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -374,6 +386,7 @@ export const InputButirSoalModule: React.FC = () => {
     }
     setGuruMapelNama(resolvedDefaultGuru.nama);
     setGuruMapelNbm(resolvedDefaultGuru.nbm);
+    setEditingCell(null);
     setIsDirty(false);
   }, [
     savedItemDoc,
@@ -498,21 +511,42 @@ export const InputButirSoalModule: React.FC = () => {
   };
 
   // --- Spreadsheet Grid Score Handlers ---
-  const updateCellScore = (studentId: string, qNo: number, raw: string, skorMax: number) => {
+  const updateCellScore = (
+    cellKey: string,
+    studentId: string,
+    qNo: number,
+    raw: string,
+    skorMax: number
+  ) => {
+    setEditingCell({ key: cellKey, value: raw });
     const normalized = raw.replace(',', '.').trim();
+    if (normalized === '') {
+      // Keep cell visually blank while the user is typing a replacement score
+      return;
+    }
+    const num = Number(normalized);
+    if (!Number.isFinite(num)) return;
+    const clamped = Math.max(0, Math.min(skorMax, Math.round(num * 100) / 100));
     setStudentScores((prev) => {
       const nextRow = { ...(prev[studentId] || {}) };
-      if (normalized === '') {
-        delete nextRow[String(qNo)];
-      } else {
-        const num = Number(normalized);
-        if (!Number.isFinite(num)) return prev;
-        const clamped = Math.max(0, Math.min(skorMax, Math.round(num * 100) / 100));
-        nextRow[String(qNo)] = clamped;
-      }
+      nextRow[String(qNo)] = clamped;
       return { ...prev, [studentId]: nextRow };
     });
     setIsDirty(true);
+  };
+
+  const handleCellBlur = (cellKey: string, studentId: string, qNo: number) => {
+    if (editingCell?.key === cellKey && editingCell.value.trim() === '') {
+      setStudentScores((prev) => {
+        const existingRow = prev[studentId];
+        if (!existingRow || existingRow[String(qNo)] === undefined) return prev;
+        const nextRow = { ...existingRow };
+        delete nextRow[String(qNo)];
+        setIsDirty(true);
+        return { ...prev, [studentId]: nextRow };
+      });
+    }
+    setEditingCell((prev) => (prev?.key === cellKey ? null : prev));
   };
 
   const focusGridCell = (rIdx: number, cIdx: number) => {
@@ -604,6 +638,7 @@ export const InputButirSoalModule: React.FC = () => {
     });
 
     if (appliedRows > 0) {
+      setEditingCell(null);
       setIsDirty(true);
       pushToast(
         'success',
@@ -614,23 +649,45 @@ export const InputButirSoalModule: React.FC = () => {
 
   const handleResetScores = () => {
     setStudentScores({});
+    setEditingCell(null);
     setIsDirty(true);
-    pushToast('info', 'Seluruh skor siswa pada grid telah dikosongkan. Klik Simpan untuk menerapkan.');
+    pushToast(
+      'info',
+      'Seluruh skor siswa pada grid telah dikembalikan ke poin maksimal default masing-masing bobot soal. Klik Simpan untuk menerapkan.'
+    );
   };
 
   // --- Auto-Calculation Engine: Total Skor, Nilai Akhir (100), & Rata-rata per TP ---
+  // Unedited cells default to each question's max score (q.skorMax)
+  const questionByNo = useMemo(() => {
+    const map = new Map<number, QuestionItem>();
+    questions.forEach((q) => map.set(q.no, q));
+    return map;
+  }, [questions]);
+
+  const effectiveStudentScores = useMemo(() => {
+    const result: Record<string, Record<string, number>> = { ...studentScores };
+    rombelStudents.forEach((student) => {
+      const existingRow = studentScores[student.id];
+      const fullRow: Record<string, number> = {};
+      questions.forEach((q) => {
+        fullRow[String(q.no)] = getEffectiveCellScore(existingRow, q);
+      });
+      result[student.id] = fullRow;
+    });
+    return result;
+  }, [rombelStudents, studentScores, questions]);
+
   const studentCalculations = useMemo(() => {
     return rombelStudents.map((student) => {
-      const row = studentScores[student.id] || {};
+      const row = studentScores[student.id];
       let totalSkor = 0;
       let filledCount = 0;
 
       questions.forEach((q) => {
-        const val = row[String(q.no)];
-        if (val !== undefined && Number.isFinite(val)) {
-          totalSkor += val;
-          filledCount += 1;
-        }
+        const val = getEffectiveCellScore(row, q);
+        totalSkor += val;
+        filledCount += 1;
       });
 
       const nilaiAkhir =
@@ -640,9 +697,9 @@ export const InputButirSoalModule: React.FC = () => {
       uniqueTpGroups.forEach((grp) => {
         let sumTp = 0;
         grp.questionNos.forEach((qNo) => {
-          const val = row[String(qNo)];
-          if (val !== undefined && Number.isFinite(val)) {
-            sumTp += val;
+          const qObj = questionByNo.get(qNo);
+          if (qObj) {
+            sumTp += getEffectiveCellScore(row, qObj);
           }
         });
         tpAverages[grp.kodeTp] =
@@ -658,7 +715,7 @@ export const InputButirSoalModule: React.FC = () => {
         tuntas: nilaiAkhir >= currentKktp,
       };
     });
-  }, [rombelStudents, studentScores, questions, totalSkorMax, uniqueTpGroups, currentKktp]);
+  }, [rombelStudents, studentScores, questions, questionByNo, totalSkorMax, uniqueTpGroups, currentKktp]);
 
   // Class-level averages per question, total, final grade, and per TP
   const classSummary = useMemo(() => {
@@ -676,7 +733,7 @@ export const InputButirSoalModule: React.FC = () => {
     const avgByQuestion: Record<number, number> = {};
     questions.forEach((q) => {
       const sum = rombelStudents.reduce((acc, st) => {
-        const val = studentScores[st.id]?.[String(q.no)] ?? 0;
+        const val = getEffectiveCellScore(studentScores[st.id], q);
         return acc + val;
       }, 0);
       avgByQuestion[q.no] = Math.round((sum / n) * 100) / 100;
@@ -736,7 +793,7 @@ export const InputButirSoalModule: React.FC = () => {
         semester: selectedSemester,
         typeCounts,
         questions,
-        studentScores,
+        studentScores: effectiveStudentScores,
         guruMapelNama: guruMapelNama.trim(),
         guruMapelNbm: guruMapelNbm.trim(),
       });
@@ -762,7 +819,7 @@ export const InputButirSoalModule: React.FC = () => {
       rows: studentCalculations.map((c) => ({
         nis: c.student.nis,
         namaLengkap: c.student.namaLengkap,
-        scores: studentScores[c.student.id] || {},
+        scores: effectiveStudentScores[c.student.id] || {},
         totalSkor: c.totalSkor,
         nilaiAkhir: c.nilaiAkhir,
         tpAverages: c.tpAverages,
@@ -791,7 +848,7 @@ export const InputButirSoalModule: React.FC = () => {
       rows: studentCalculations.map((c) => ({
         nis: c.student.nis,
         namaLengkap: c.student.namaLengkap,
-        scores: studentScores[c.student.id] || {},
+        scores: effectiveStudentScores[c.student.id] || {},
         totalSkor: c.totalSkor,
         nilaiAkhir: c.nilaiAkhir,
         tpAverages: c.tpAverages,
@@ -1365,10 +1422,11 @@ export const InputButirSoalModule: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleResetScores}
+                        title="Kembalikan seluruh skor ke poin maksimal default masing-masing bobot soal"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-red-700 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-red-300 rounded-lg whitespace-nowrap"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        Reset Skor
+                        Reset Skor Default
                       </button>
                       <button
                         type="button"
@@ -1496,7 +1554,18 @@ export const InputButirSoalModule: React.FC = () => {
                               </td>
 
                               {questions.map((q, cIdx) => {
-                                const val = rowScores[String(q.no)];
+                                const cellKey = `${rIdx}_${cIdx}`;
+                                const effectiveVal = getEffectiveCellScore(rowScores, q);
+                                const inputVal =
+                                  editingCell?.key === cellKey
+                                    ? editingCell.value
+                                    : formatScoreNum(effectiveVal);
+                                const scoreTone =
+                                  effectiveVal === 0
+                                    ? 'text-red-600 dark:text-red-400 font-semibold'
+                                    : effectiveVal < q.skorMax
+                                    ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                                    : 'text-slate-900 dark:text-slate-100';
                                 return (
                                   <td
                                     key={q.no}
@@ -1504,25 +1573,27 @@ export const InputButirSoalModule: React.FC = () => {
                                   >
                                     <input
                                       ref={(el) => {
-                                        cellRefs.current[`${rIdx}_${cIdx}`] = el;
+                                        cellRefs.current[cellKey] = el;
                                       }}
                                       type="text"
                                       inputMode="decimal"
-                                      value={val === undefined ? '' : String(val)}
+                                      value={inputVal}
                                       onChange={(e) =>
                                         updateCellScore(
+                                          cellKey,
                                           calc.student.id,
                                           q.no,
                                           e.target.value,
                                           q.skorMax
                                         )
                                       }
+                                      onBlur={() => handleCellBlur(cellKey, calc.student.id, q.no)}
                                       onKeyDown={(e) => handleCellKeyDown(e, rIdx, cIdx)}
                                       onPaste={(e) => handleCellPaste(e, rIdx, cIdx)}
                                       onFocus={(e) => e.currentTarget.select()}
-                                      placeholder="0"
+                                      placeholder={formatScoreNum(q.skorMax)}
                                       aria-label={`${calc.student.namaLengkap} Soal ${q.no}`}
-                                      className="w-full h-8 px-1.5 text-center font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100 bg-transparent rounded focus:outline-none focus:bg-navy-50 dark:focus:bg-navy-900/50 focus:ring-2 focus:ring-navy-600/40 dark:focus:ring-navy-400/40"
+                                      className={`w-full h-8 px-1.5 text-center font-mono text-xs tabular-nums ${scoreTone} bg-transparent rounded focus:outline-none focus:bg-navy-50 dark:focus:bg-navy-900/50 focus:ring-2 focus:ring-navy-600/40 dark:focus:ring-navy-400/40`}
                                     />
                                   </td>
                                 );

@@ -47,7 +47,7 @@ const SEARCHABLE_TABS: SearchableTabItem[] = [
   { id: 'mapel_kktp', label: 'Mapel & KKTP (1–6)', keywords: 'mata pelajaran kurikulum kktp kkm' },
   { id: 'siswa', label: 'Biodata Peserta Didik', keywords: 'murid nisn data siswa kelas' },
   { id: 'pemetaan_kompetensi', label: 'Pemetaan SLM & ASAS', keywords: 'atp lm tp lingkup materi tujuan pembelajaran' },
-  { id: 'input_butir_soal', label: 'Input Butir Soal', keywords: 'nilai skor slm asas pg esay uraian mamc' },
+  { id: 'input_butir_soal', label: 'Input Butir Soal', keywords: 'nilai skor slm asas pg esay uraian pilihan ganda kompleks' },
   { id: 'analisis_butir', label: 'Analisis Butir & Daya Serap', keywords: 'kesukaran peta kesalahan soal' },
   { id: 'remedial_pengayaan', label: 'Remedial & Nilai Jadi', keywords: 'katrol r1 r2 pengayaan tuntas' },
   { id: 'laporan_nilai_akhir', label: 'Laporan Nilai Akhir (SLM + ASAS)', keywords: 'leger tp tertinggi terendah kumulatif' },

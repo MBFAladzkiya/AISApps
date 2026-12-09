@@ -208,7 +208,7 @@ export type ItemAssessmentMode = 'SLM' | 'ASAS';
 export type QuestionType =
   | 'Pilihan ganda sederhana'
   | 'Pilihan ganda kategori'
-  | 'MAMC'
+  | 'Pilihan ganda kompleks'
   | 'Esay'
   | 'Uraian';
 
@@ -224,7 +224,16 @@ export function normalizeQuestionType(raw: unknown): QuestionType {
   const s = String(raw ?? '').trim().toLowerCase();
   if (s === 'pilihan ganda sederhana' || s === 'pilihan ganda') return 'Pilihan ganda sederhana';
   if (s === 'pilihan ganda kategori' || s === 'menjodohkan') return 'Pilihan ganda kategori';
-  if (s === 'mamc' || s === 'benar/salah' || s === 'benar salah') return 'MAMC';
+  if (
+    s === 'pilihan ganda kompleks' ||
+    s === 'pg kompleks' ||
+    s === 'mcmv' ||
+    s === 'mamc' ||
+    s === 'benar/salah' ||
+    s === 'benar salah'
+  ) {
+    return 'Pilihan ganda kompleks';
+  }
   if (s === 'esay' || s === 'esai') return 'Esay';
   if (s === 'uraian') return 'Uraian';
   return 'Pilihan ganda sederhana';
@@ -238,7 +247,7 @@ export function normalizeQuestionTypeCounts(
   return {
     pgSederhana: clamp(rec.pgSederhana ?? rec.pg),
     pgKategori: clamp(rec.pgKategori ?? rec.menjodohkan),
-    mamc: clamp(rec.mamc ?? rec.benarSalah),
+    mamc: clamp(rec.mamc ?? rec.mcmv ?? rec.benarSalah),
     esay: clamp(rec.esay ?? rec.esai),
     uraian: clamp(rec.uraian),
   };

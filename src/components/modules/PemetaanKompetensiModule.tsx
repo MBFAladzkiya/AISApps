@@ -556,7 +556,7 @@ export const PemetaanKompetensiModule: React.FC = () => {
     setLmList(sample);
     setExpandedLms({ 1: true, 2: true, 3: true });
     setAsasCatatan(
-      `ASAS Semester ${selectedSemester} mencakup LM 1 dan LM 2 (proporsi 40% Pilihan ganda sederhana, 20% Pilihan ganda kategori, 15% MAMC, 15% Esay, 10% Uraian).`
+      `ASAS Semester ${selectedSemester} mencakup LM 1 dan LM 2 (proporsi 40% Pilihan ganda sederhana, 20% Pilihan ganda kategori, 15% Pilihan ganda kompleks, 15% Esay, 10% Uraian).`
     );
     setIsDirty(true);
     pushToast('info', 'Contoh struktur LM & TP berhasil dimuat. Silakan sesuaikan lalu klik Simpan.');
@@ -1737,7 +1737,7 @@ export const PemetaanKompetensiModule: React.FC = () => {
                             setIsDirty(true);
                           }}
                           maxLength={500}
-                          placeholder="Contoh: 15 Pilihan ganda sederhana, 5 Pilihan ganda kategori, 5 MAMC, 5 Esay, 5 Uraian. Waktu 90 menit."
+                          placeholder="Contoh: 15 Pilihan ganda sederhana, 5 Pilihan ganda kategori, 5 Pilihan ganda kompleks, 5 Esay, 5 Uraian. Waktu 90 menit."
                           className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-navy-600/25 focus:border-navy-700 dark:focus:border-navy-400"
                         />
                       </div>

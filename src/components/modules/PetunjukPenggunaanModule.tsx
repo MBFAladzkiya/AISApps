@@ -160,7 +160,7 @@ const ROLE_WORKFLOWS: Record<
     focusTitle: 'Asesmen Mata Pelajaran Diampu, Analisis Butir & Nilai Akhir Mapel',
     duties: [
       'Menyusun Pemetaan Kompetensi SLM (LM/TP) dan kisi-kisi ASAS untuk mata pelajaran yang diampu.',
-      'Mengatur instrumen 5 jenis soal (Pilihan ganda sederhana, Pilihan ganda kategori, MAMC, Esay, Uraian) dan menginput skor siswa.',
+      'Mengatur instrumen 5 jenis soal (Pilihan ganda sederhana, Pilihan ganda kategori, Pilihan ganda kompleks, Esay, Uraian) dan menginput skor siswa.',
       'Menganalisis Indeks Kesukaran soal, peta kesalahan siswa, serta mengolah Remedial (R1/R2) dan Pengayaan (P).',
       'Menyusun dan mencetak Laporan Nilai Akhir Mapel beserta rincian TP Tertinggi dan TP Terendah.',
     ],
@@ -293,9 +293,9 @@ const GUIDE_ITEMS: GuideItem[] = [
     icon: Grid3X3,
     steps: [
       'Pilih mode penilaian: SLM (pilih LM 1–10) atau ASAS, kemudian pilih Rombel dan Mata Pelajaran.',
-      'Pada tab Setup Instrumen Soal, atur jumlah soal untuk 5 jenis soal: Pilihan ganda sederhana, Pilihan ganda kategori, MAMC, Esay, dan Uraian.',
+      'Pada tab Setup Instrumen Soal, atur jumlah soal untuk 5 jenis soal: Pilihan ganda sederhana, Pilihan ganda kategori, Pilihan ganda kompleks, Esay, dan Uraian.',
       'Klik Buat / Perbarui Daftar Soal, lalu pada tiap nomor soal pilih Kode TP dan isi Skor Maksimal soal tersebut.',
-      'Pindah ke tab Grid Input Skor Siswa untuk mengisi skor per siswa per nomor soal. Total Skor, Nilai Akhir skala 100, dan rata-rata per TP dihitung otomatis.',
+      'Pindah ke tab Grid Input Skor Siswa untuk mengisi skor per siswa per nomor soal (nilai default otomatis terisi sesuai poin maksimal masing-masing soal). Total Skor, Nilai Akhir skala 100, dan rata-rata per TP dihitung otomatis.',
       'Klik Simpan Skor & Instrumen untuk menyimpan ke database cloud sekolah.',
     ],
     tips: [
@@ -1204,7 +1204,7 @@ export const PetunjukPenggunaanModule: React.FC<{ onNavigate: (tab: ActiveTab) =
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari panduan (misal: TTD Digital, TP Tertinggi, PTK, MAMC, Katrol, Peran)..."
+              placeholder="Cari panduan (misal: TTD Digital, TP Tertinggi, PTK, Pilihan ganda kompleks, Katrol, Peran)..."
               className="w-full pl-10 pr-4 py-2 text-sm bg-[#F8FAFC] dark:bg-[#0B1120] border border-[#E2E8F0] dark:border-[#334155] rounded-lg text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-[#64748B] dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/25 dark:focus:ring-[#3B82F6]/30 focus:border-[#1E3A8A] dark:focus:border-[#3B82F6]"
             />
           </div>
