@@ -222,6 +222,7 @@ interface SiakadContextValue {
     studentScores: Record<string, Record<string, number>>;
     guruMapelNama?: string;
     guruMapelNbm?: string;
+    syncParallelClasses?: boolean;
   }) => Promise<void>;
   deleteItemAssessment: (id: string) => Promise<void>;
 
@@ -1326,10 +1327,14 @@ export const SiakadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       20
     );
 
-    const cleanScope = (params.rombelId || `k${tingkat}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34);
-    const cleanSubj = params.subjectId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34);
-    const suffix = mode === 'ASAS' ? 'asas' : `slm_lm${lmNumber}`;
-    const docId = `item_${cleanScope}_${cleanSubj}_${semester.toLowerCase()}_${suffix}`.slice(0, 120);
+    const buildItemDocId = (scopeId: string) => {
+      const cleanScope = (scopeId || `k${tingkat}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34);
+      const cleanSubj = params.subjectId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 34);
+      const suffix = mode === 'ASAS' ? 'asas' : `slm_lm${lmNumber}`;
+      return `item_${cleanScope}_${cleanSubj}_${semester.toLowerCase()}_${suffix}`.slice(0, 120);
+    };
+
+    const docId = buildItemDocId(params.rombelId);
     const ref = doc(db, 'item_assessments', docId);
     const existing = itemAssessments.find((item) => item.id === docId);
 
@@ -1347,21 +1352,58 @@ export const SiakadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const maxByNo = new Map<string, number>();
     sanitizedQuestions.forEach((q) => maxByNo.set(String(q.no), q.skorMax));
 
-    const sanitizedScores: Record<string, Record<string, number>> = {};
-    const studentEntries = Object.entries(params.studentScores || {}).slice(0, 100);
-    for (const [stId, row] of studentEntries) {
-      if (!stId) continue;
-      const cleanRow: Record<string, number> = {};
-      for (const [qNo, rawScore] of Object.entries(row || {})) {
-        const qMax = maxByNo.get(qNo);
-        if (qMax === undefined) continue;
-        const num = Number(rawScore);
-        if (Number.isFinite(num)) {
-          cleanRow[qNo] = Math.max(0, Math.min(qMax, Math.round(num * 100) / 100));
+    const sanitizeScoresMap = (
+      rawMap: Record<string, Record<string, number>> | undefined
+    ): Record<string, Record<string, number>> => {
+      const cleaned: Record<string, Record<string, number>> = {};
+      const studentEntries = Object.entries(rawMap || {}).slice(0, 100);
+      for (const [stId, row] of studentEntries) {
+        if (!stId) continue;
+        const cleanRow: Record<string, number> = {};
+        for (const [qNo, rawScore] of Object.entries(row || {})) {
+          const qMax = maxByNo.get(qNo);
+          if (qMax === undefined) continue;
+          const num = Number(rawScore);
+          if (Number.isFinite(num)) {
+            cleanRow[qNo] = Math.max(0, Math.min(qMax, Math.round(num * 100) / 100));
+          }
+        }
+        cleaned[stId] = cleanRow;
+      }
+      return cleaned;
+    };
+
+    const isSameInstrument = (other: ItemAssessment): boolean => {
+      const cA = normalizeQuestionTypeCounts(other.typeCounts);
+      if (
+        cA.pgSederhana !== sanitizedCounts.pgSederhana ||
+        cA.pgKategori !== sanitizedCounts.pgKategori ||
+        cA.mamc !== sanitizedCounts.mamc ||
+        cA.esay !== sanitizedCounts.esay ||
+        cA.uraian !== sanitizedCounts.uraian
+      ) {
+        return false;
+      }
+      const qA = other.questions || [];
+      if (qA.length !== sanitizedQuestions.length) return false;
+      for (let i = 0; i < qA.length; i++) {
+        const a = qA[i];
+        const b = sanitizedQuestions[i];
+        if (
+          a.no !== b.no ||
+          normalizeQuestionType(a.jenis) !== b.jenis ||
+          sanitizeStr(a.kodeTp, 25) !== b.kodeTp ||
+          Number(a.lmNumber) !== b.lmNumber ||
+          Number(a.tpNumber) !== b.tpNumber ||
+          Number(a.skorMax) !== b.skorMax
+        ) {
+          return false;
         }
       }
-      sanitizedScores[stId] = cleanRow;
-    }
+      return true;
+    };
+
+    const sanitizedScores = sanitizeScoresMap(params.studentScores);
 
     const payload = {
       rombelId: sanitizeStr(params.rombelId, 128),
@@ -1394,10 +1436,109 @@ export const SiakadProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedAt: serverTimestamp(),
         });
       }
-      pushToast(
-        'success',
-        `Instrumen & skor butir soal ${mode === 'ASAS' ? 'ASAS' : `SLM LM ${lmNumber}`} berhasil disimpan.`
-      );
+
+      // Automatically propagate question structure, LM.TP mapping & max scores to parallel classes of the same tingkat
+      const syncedParallelNames: string[] = [];
+      const shouldSyncParallel =
+        params.syncParallelClasses !== false &&
+        Boolean(params.rombelId) &&
+        sanitizedQuestions.length > 0;
+
+      if (shouldSyncParallel) {
+        const parallelRombels = rombels
+          .filter((r) => r.tingkat === tingkat && r.id !== params.rombelId)
+          .sort((a, b) => a.namaRombel.localeCompare(b.namaRombel));
+
+        if (parallelRombels.length > 0) {
+          const subjectObj = subjects.find((s) => s.id === params.subjectId);
+          const batch = writeBatch(db);
+          let pendingBatchOps = 0;
+
+          for (const pr of parallelRombels) {
+            const pDocId = buildItemDocId(pr.id);
+            const existingParallel = itemAssessments.find((item) => item.id === pDocId);
+
+            // Skip no-op write if sibling class already has identical question mapping
+            if (existingParallel && isSameInstrument(existingParallel)) {
+              continue;
+            }
+
+            const pRef = doc(db, 'item_assessments', pDocId);
+            const subjectRombelGuru = subjectObj?.guruMapelPerRombel?.[pr.id];
+            const resolvedParallelGuruNama = sanitizeStr(
+              existingParallel?.guruMapelNama ||
+                subjectRombelGuru?.nama ||
+                subjectObj?.guruMapelNama ||
+                params.guruMapelNama ||
+                '',
+              120
+            );
+            const resolvedParallelGuruNbm = sanitizeStr(
+              existingParallel?.guruMapelNbm ||
+                subjectRombelGuru?.nbm ||
+                subjectObj?.guruMapelNbm ||
+                params.guruMapelNbm ||
+                '',
+              40
+            );
+
+            if (existingParallel) {
+              // Preserve sibling class student scores, safely clamped to updated skorMax
+              const preservedScores = sanitizeScoresMap(existingParallel.studentScores);
+              batch.update(pRef, {
+                rombelId: sanitizeStr(pr.id, 128),
+                rombelNama: sanitizeStr(pr.namaRombel, 60),
+                tingkat,
+                tahunPelajaran,
+                semester,
+                typeCounts: sanitizedCounts,
+                questions: sanitizedQuestions,
+                studentScores: preservedScores,
+                guruMapelNama: resolvedParallelGuruNama,
+                guruMapelNbm: resolvedParallelGuruNbm,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              batch.set(pRef, {
+                mode,
+                lmNumber,
+                subjectId: params.subjectId,
+                rombelId: sanitizeStr(pr.id, 128),
+                rombelNama: sanitizeStr(pr.namaRombel, 60),
+                tingkat,
+                tahunPelajaran,
+                semester,
+                typeCounts: sanitizedCounts,
+                questions: sanitizedQuestions,
+                studentScores: {},
+                guruMapelNama: resolvedParallelGuruNama,
+                guruMapelNbm: resolvedParallelGuruNbm,
+                ownerId: firebaseUser.uid,
+                allowedUids: getWorkspaceAllowedUids(firebaseUser.uid),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+
+            syncedParallelNames.push(pr.namaRombel);
+            pendingBatchOps += 1;
+          }
+
+          if (pendingBatchOps > 0) {
+            await batch.commit();
+          }
+        }
+      }
+
+      const modeLabel = mode === 'ASAS' ? 'ASAS' : `SLM LM ${lmNumber}`;
+      if (syncedParallelNames.length > 0) {
+        pushToast(
+          'success',
+          `Instrumen & skor ${modeLabel} berhasil disimpan. Pemetaan soal otomatis diterapkan ke kelas paralel: ${syncedParallelNames.join(', ')}.`
+        );
+      } else {
+        pushToast('success', `Instrumen & skor butir soal ${modeLabel} berhasil disimpan.`);
+      }
     } catch (err) {
       handleFirestoreError(
         err,

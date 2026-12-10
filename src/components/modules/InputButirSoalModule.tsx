@@ -6,6 +6,7 @@ import {
   Download,
   Grid3X3,
   Keyboard,
+  Layers,
   ListChecks,
   Printer,
   RotateCcw,
@@ -165,6 +166,8 @@ export const InputButirSoalModule: React.FC = () => {
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingCell, setEditingCell] = useState<{ key: string; value: string } | null>(null);
+  const [syncParallelClasses, setSyncParallelClasses] = useState(true);
+  const [autoFilledFromRombel, setAutoFilledFromRombel] = useState<string | null>(null);
 
   // Refs for keyboard arrow navigation in spreadsheet grid
   const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -219,17 +222,28 @@ export const InputButirSoalModule: React.FC = () => {
     return currentSubject.kktpPerJenjang[getKktpKey(currentRombel.tingkat)] ?? 75;
   }, [currentRombel, currentSubject]);
 
+  // Parallel classes of the same grade level (tingkat) excluding the currently selected rombel
+  const parallelRombels = useMemo(() => {
+    if (!currentRombel) return [];
+    return rombels
+      .filter((r) => r.tingkat === currentRombel.tingkat && r.id !== currentRombel.id)
+      .sort((a, b) => a.namaRombel.localeCompare(b.namaRombel));
+  }, [rombels, currentRombel]);
+
   // Pull linked CompetencyMapping (SLM & ASAS) for this class + subject + semester
+  // Priority: exact rombel -> grade-wide (rombelId === '') -> any parallel class at the same tingkat
   const linkedMapping = useMemo(() => {
     if (!currentRombel || !currentSubject) return null;
+    const sameSubjSem = competencyMappings.filter(
+      (m) => m.subjectId === currentSubject.id && m.semester === selectedSemester
+    );
     return (
-      competencyMappings.find(
-        (m) =>
-          m.subjectId === currentSubject.id &&
-          m.semester === selectedSemester &&
-          (m.rombelId === currentRombel.id ||
-            (m.rombelId === '' && m.tingkat === currentRombel.tingkat))
-      ) || null
+      sameSubjSem.find((m) => m.rombelId === currentRombel.id) ||
+      sameSubjSem.find((m) => m.rombelId === '' && m.tingkat === currentRombel.tingkat) ||
+      sameSubjSem.find(
+        (m) => m.tingkat === currentRombel.tingkat && m.lingkupMateriList.length > 0
+      ) ||
+      null
     );
   }, [competencyMappings, currentRombel, currentSubject, selectedSemester]);
 
@@ -345,6 +359,51 @@ export const InputButirSoalModule: React.FC = () => {
     );
   }, [itemAssessments, mode, selectedLmNumber, currentRombel, currentSubject, selectedSemester]);
 
+  // Parallel class ItemAssessment at the same tingkat to auto-fill instrument mapping if current rombel has none yet
+  const parallelSourceDoc = useMemo(() => {
+    if (!currentRombel || !currentSubject) return null;
+    const targetLm = mode === 'ASAS' ? 0 : selectedLmNumber;
+    const parallelIdSet = new Set(parallelRombels.map((r) => r.id));
+    if (parallelIdSet.size === 0) return null;
+
+    const candidates = itemAssessments.filter(
+      (doc) =>
+        doc.mode === mode &&
+        doc.lmNumber === targetLm &&
+        doc.subjectId === currentSubject.id &&
+        doc.semester === selectedSemester &&
+        doc.tingkat === currentRombel.tingkat &&
+        parallelIdSet.has(doc.rombelId) &&
+        doc.questions.length > 0
+    );
+    if (candidates.length === 0) return null;
+
+    const getMillis = (ts: unknown): number => {
+      if (!ts) return 0;
+      if (typeof ts === 'object' && ts !== null && 'toMillis' in ts) {
+        try {
+          return (ts as { toMillis: () => number }).toMillis();
+        } catch {
+          return 0;
+        }
+      }
+      if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
+        return Number((ts as { seconds: number }).seconds || 0) * 1000;
+      }
+      return 0;
+    };
+
+    return [...candidates].sort((a, b) => getMillis(b.updatedAt) - getMillis(a.updatedAt))[0];
+  }, [
+    itemAssessments,
+    parallelRombels,
+    mode,
+    selectedLmNumber,
+    currentRombel,
+    currentSubject,
+    selectedSemester,
+  ]);
+
   const resolvedDefaultGuru = useMemo(
     () =>
       resolveGuruMapel({
@@ -370,8 +429,9 @@ export const InputButirSoalModule: React.FC = () => {
   );
 
   // Load saved instrument & scores into local draft when context changes
+  // If current class has no question mapping yet, automatically inherit from a parallel class of the same tingkat
   useEffect(() => {
-    if (savedItemDoc) {
+    if (savedItemDoc && savedItemDoc.questions.length > 0) {
       setTypeCounts({ ...savedItemDoc.typeCounts });
       setQuestions(savedItemDoc.questions.map((q) => ({ ...q })));
       const clonedScores: Record<string, Record<string, number>> = {};
@@ -379,10 +439,17 @@ export const InputButirSoalModule: React.FC = () => {
         clonedScores[stId] = { ...row };
       });
       setStudentScores(clonedScores);
+      setAutoFilledFromRombel(null);
+    } else if (parallelSourceDoc) {
+      setTypeCounts({ ...parallelSourceDoc.typeCounts });
+      setQuestions(parallelSourceDoc.questions.map((q) => ({ ...q })));
+      setStudentScores({});
+      setAutoFilledFromRombel(parallelSourceDoc.rombelNama || `Kelas ${parallelSourceDoc.tingkat}`);
     } else {
       setTypeCounts({ ...DEFAULT_COUNTS });
       setQuestions([]);
       setStudentScores({});
+      setAutoFilledFromRombel(null);
     }
     setGuruMapelNama(resolvedDefaultGuru.nama);
     setGuruMapelNbm(resolvedDefaultGuru.nbm);
@@ -390,6 +457,7 @@ export const InputButirSoalModule: React.FC = () => {
     setIsDirty(false);
   }, [
     savedItemDoc,
+    parallelSourceDoc,
     mode,
     selectedLmNumber,
     selectedRombelId,
@@ -796,8 +864,10 @@ export const InputButirSoalModule: React.FC = () => {
         studentScores: effectiveStudentScores,
         guruMapelNama: guruMapelNama.trim(),
         guruMapelNbm: guruMapelNbm.trim(),
+        syncParallelClasses,
       });
       setIsDirty(false);
+      setAutoFilledFromRombel(null);
     } finally {
       setSaving(false);
     }
@@ -1197,6 +1267,39 @@ export const InputButirSoalModule: React.FC = () => {
                 </div>
               </div>
 
+              {/* Parallel Class Auto-Sync Info & Toggle */}
+              {parallelRombels.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-navy-50/70 dark:bg-navy-950/30 border border-navy-200/80 dark:border-navy-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Layers className="w-4 h-4 text-navy-700 dark:text-navy-300 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={syncParallelClasses}
+                          onChange={(e) => setSyncParallelClasses(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded border-slate-300 text-navy-700 focus:ring-navy-600"
+                        />
+                        <span>
+                          Sinkronisasi Otomatis ke Kelas Paralel Tingkat {currentRombel.tingkat} (
+                          {parallelRombels.map((r) => r.namaRombel).join(', ')})
+                        </span>
+                      </label>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Saat disimpan, komposisi jumlah soal, pemetaan Kode{' '}
+                        {mode === 'ASAS' ? 'LM.TP' : 'TP'}, dan Skor Maksimal per butir soal otomatis terisi ke seluruh kelas paralel pada tingkatan yang sama tanpa mengubah skor siswa di kelas lain.
+                      </p>
+                      {autoFilledFromRombel && (
+                        <p className="text-[11px] font-medium text-navy-800 dark:text-navy-300 pt-0.5">
+                          • Pemetaan soal saat ini terisi otomatis dari kelas paralel{' '}
+                          <strong>{autoFilledFromRombel}</strong>. Anda dapat langsung mengisi skor siswa pada Tab 2 atau menyimpannya sekarang.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Validation Warning if Missing TP */}
               {missingTpNumbers.length > 0 && (
                 <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
@@ -1292,6 +1395,9 @@ export const InputButirSoalModule: React.FC = () => {
                                   }`}
                                 >
                                   <option value="">-- Wajib Pilih Kode TP --</option>
+                                  {q.kodeTp && !tpOptions.some((opt) => opt.kodeTp === q.kodeTp) && (
+                                    <option value={q.kodeTp}>{q.kodeTp}</option>
+                                  )}
                                   {tpOptions.map((opt) => (
                                     <option key={opt.kodeTp} value={opt.kodeTp}>
                                       {opt.label}
