@@ -5,6 +5,7 @@ const DEFAULT_SCHOOL_LOGO_URL = '/assets/aistudio/LOGO_ALADZKIYA_BARU_fbf292e5.p
 export const OFFICIAL_KOP_SURAT_URL =
   '/assets/aistudio/Screenshot_2026-12-07_at_05-57-34_FORMAT_LAP_EKSTRA.pdf_8b2fa065.png';
 import {
+  getKktpKey,
   resolveGuruMapel,
   resolveTeacherSignatureAsset,
   type Assessment,
@@ -47,6 +48,7 @@ import {
 
 export type PdfReportType =
   | 'nilai_akhir_mapel'
+  | 'capaian_tp_siswa'
   | 'leger_akhir_kelas'
   | 'tp_tertinggi_terendah'
   | 'target_daya_serap'
@@ -1240,6 +1242,46 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
     return;
   }
 
+  if (reportType === 'capaian_tp_siswa') {
+    const rombelObj = rombels.find((r) => r.id === selectedRombelId) || rombels[0] || null;
+    const subjectObj = subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
+    const report = computeSubjectFinalGrades({
+      rombel: rombelObj,
+      subject: subjectObj,
+      students,
+      itemAssessments,
+      gradeProcessings,
+      competencyMappings,
+      options: finalGradeOptions,
+    });
+    const matchedProc = gradeProcessings.find(
+      (g) => g.rombelId === rombelObj?.id && g.subjectId === subjectObj?.id && g.guruMapelNama
+    );
+    const matchedItem = itemAssessments.find(
+      (i) => i.rombelId === rombelObj?.id && i.subjectId === subjectObj?.id && i.guruMapelNama
+    );
+    const matchedMap = competencyMappings.find(
+      (m) => m.rombelId === rombelObj?.id && m.subjectId === subjectObj?.id && m.guruMapelNama
+    );
+    const resolvedGm =
+      guruMapel && guruMapel.nama.trim()
+        ? { nama: guruMapel.nama.trim(), nbm: guruMapel.nbm.trim() }
+        : resolveGuruMapel({
+            record: matchedProc || matchedItem || matchedMap,
+            subject: subjectObj,
+            rombelId: rombelObj?.id,
+            fallbackRombel: rombelObj,
+          });
+    generateStudentTpScoresPdf({
+      schoolProfile,
+      report,
+      paperSize,
+      orientation,
+      guruMapel: resolvedGm,
+    });
+    return;
+  }
+
   if (reportType === 'leger_akhir_kelas') {
     const rombelObj = rombels.find((r) => r.id === selectedRombelId) || rombels[0] || null;
     const ledger = computeClassFinalLedger({
@@ -1510,18 +1552,47 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
     drawSignatureBlock(doc, schoolProfile, finalY);
     fileName = `Daftar_Rombel_WaliKelas_${paperSize}.pdf`;
   } else if (reportType === 'leger_analisis') {
-    const rombelObj = rombels.find((r) => r.id === selectedRombelId) || rombels[0];
-    const subjectObj = subjects.find((s) => s.id === selectedSubjectId) || subjects[0];
+    const rombelObj = rombels.find((r) => r.id === selectedRombelId) || rombels[0] || null;
+    const subjectObj = subjects.find((s) => s.id === selectedSubjectId) || subjects[0] || null;
+
+    const subjectReport = computeSubjectFinalGrades({
+      rombel: rombelObj,
+      subject: subjectObj,
+      students,
+      itemAssessments,
+      gradeProcessings,
+      competencyMappings,
+      options: finalGradeOptions,
+    });
+
+    const subjectKktp =
+      rombelObj && subjectObj
+        ? Number(subjectObj.kktpPerJenjang?.[getKktpKey(rombelObj.tingkat)]) ||
+          subjectReport.kktp ||
+          75
+        : subjectReport.kktp || 75;
+
     const rombelStudents = rombelObj
       ? students
           .filter((s) => s.rombelId === rombelObj.id)
           .sort((a, b) => a.namaLengkap.localeCompare(b.namaLengkap))
       : [];
 
+    const matchedProc = gradeProcessings.find(
+      (g) => g.rombelId === rombelObj?.id && g.subjectId === subjectObj?.id && g.guruMapelNama
+    );
+    const matchedItem = itemAssessments.find(
+      (i) => i.rombelId === rombelObj?.id && i.subjectId === subjectObj?.id && i.guruMapelNama
+    );
+    const matchedMap = competencyMappings.find(
+      (m) => m.rombelId === rombelObj?.id && m.subjectId === subjectObj?.id && m.guruMapelNama
+    );
+
     const resolvedGm =
       guruMapel && guruMapel.nama.trim()
         ? { nama: guruMapel.nama.trim(), nbm: guruMapel.nbm.trim() }
         : resolveGuruMapel({
+            record: matchedProc || matchedItem || matchedMap,
             subject: subjectObj,
             rombelId: rombelObj?.id,
             fallbackRombel: rombelObj,
@@ -1534,85 +1605,213 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
       rombelObj && subjectObj
         ? `Rombel: ${rombelObj.namaRombel} (Kelas ${rombelObj.tingkat} / Fase ${rombelObj.fase})  •  Mapel: ${subjectObj.namaMapel}${
             resolvedGm.nama ? `  •  Guru Mapel: ${resolvedGm.nama}` : ''
-          }`
+          }  •  KKTP ${subjectKktp}`
         : 'Rekapitulasi Penilaian Kurikulum Merdeka'
     );
 
-    const rows = rombelStudents.map((st, idx) => {
-      const a = assessments.find((x) => x.studentId === st.id && x.subjectId === subjectObj?.id);
-      return [
-        idx + 1,
-        st.nis || '-',
-        st.namaLengkap,
-        a ? a.tp1 : '-',
-        a ? a.tp2 : '-',
-        a ? a.tp3 : '-',
-        a ? a.tp4 : '-',
-        a ? a.sts : '-',
-        a ? a.sas : '-',
-        a ? a.nilaiAkhir : '-',
-        a ? a.kktpAcuan : '-',
-        a ? a.statusKetercapaian : 'Belum Dinilai',
-      ];
-    });
-
-    const legerFont = isWide ? 7.8 : 6.8;
-    const scoreW = isWide ? 14.5 : 10.5;
-    renderBalancedTable(doc, {
-      ...getPrimaryTableStyles(legerFont, isWide ? 1.8 : 1.0),
-      startY,
-      margin: tableMargin,
-      tableWidth: contentWidth,
-      colSpecs: [
-        { fixed: isWide ? 9.5 : 8, halign: 'center', fontStyle: 'bold' }, // No
-        { fixed: isWide ? 22 : 16.5, halign: 'center' }, // NIS
-        { weight: 2.6, min: isWide ? 45 : 28, halign: 'left' }, // Nama
-        { fixed: scoreW, halign: 'center' }, // TP1
-        { fixed: scoreW, halign: 'center' }, // TP2
-        { fixed: scoreW, halign: 'center' }, // TP3
-        { fixed: scoreW, halign: 'center' }, // TP4
-        { fixed: scoreW, halign: 'center' }, // STS
-        { fixed: scoreW, halign: 'center' }, // SAS
-        { fixed: isWide ? 15 : 11, halign: 'center', fontStyle: 'bold' }, // NA
-        { fixed: isWide ? 15.5 : 12.5, halign: 'center' }, // KKTP
-        { weight: 1.7, min: isWide ? 36 : 25, max: 56, halign: 'left', fontStyle: 'bold' }, // Status
-      ],
-      head: [[
-        'No',
-        'NIS',
-        'Nama Peserta Didik',
-        'TP1',
-        'TP2',
-        'TP3',
-        'TP4',
-        'STS',
-        'SAS',
-        'NA',
-        'KKTP',
-        'Status Ketercapaian',
-      ]],
-      body: cleanTableRows(
-        rows.length > 0
-          ? rows
-          : [['-', '-', 'Belum ada data peserta didik pada rombel ini.', '-', '-', '-', '-', '-', '-', '-', '-', '-']]
-      ),
-    });
-
-    // Summary analysis statistics
-    const graded = rombelStudents
+    const legacyGraded = rombelStudents
       .map((st) => assessments.find((x) => x.studentId === st.id && x.subjectId === subjectObj?.id))
       .filter((x): x is Assessment => Boolean(x));
 
-    const avg =
-      graded.length > 0
-        ? (graded.reduce((acc, g) => acc + g.nilaiAkhir, 0) / graded.length).toFixed(1)
-        : '0.0';
-    const maxVal = graded.length > 0 ? Math.max(...graded.map((g) => g.nilaiAkhir)) : 0;
-    const minVal = graded.length > 0 ? Math.min(...graded.map((g) => g.nilaiAkhir)) : 0;
-    const tercapai = graded.filter((g) => g.statusKetercapaian === 'Tercapai').length;
-    const bimbingan = graded.filter((g) => g.statusKetercapaian === 'Perlu Bimbingan').length;
-    const belum = graded.filter((g) => g.statusKetercapaian === 'Belum Tercapai').length;
-    const pctTercapai = graded.length > 0 ? ((tercapai / graded.length) * 100).toFixed(1) : '0.0';
+    // Prioritize live SLM + ASAS + Remedial/Katrol data; fall back to legacy assessments only when live data is absent and legacy data exists
+    const useLiveSlmAsas = subjectReport.hasAnyData || legacyGraded.length === 0;
+
+    let gradedCount = 0;
+    let totalSiswa = rombelStudents.length;
+    let avg = '0.0';
+    let maxVal: number | string = 0;
+    let minVal: number | string = 0;
+    let tercapai = 0;
+    let bimbingan = 0;
+    let belum = 0;
+    let pctTercapai = '0.0';
+
+    if (useLiveSlmAsas) {
+      const slmNums = subjectReport.slmNumbers;
+      const maxDetailedSlm = isWide ? 10 : 5;
+      const showDetailedSlm = slmNums.length > 0 && slmNums.length <= maxDetailedSlm;
+      const totalCols = 3 + (showDetailedSlm ? slmNums.length : 0) + 5;
+
+      const legerFont = showDetailedSlm
+        ? slmNums.length >= 8
+          ? isWide
+            ? 6.9
+            : 6.2
+          : slmNums.length >= 5
+            ? isWide
+              ? 7.3
+              : 6.4
+            : isWide
+              ? 7.8
+              : 6.9
+        : isWide
+          ? 8.2
+          : 7.4;
+
+      const slmColW =
+        slmNums.length >= 8
+          ? isWide
+            ? 12.2
+            : 9.8
+          : slmNums.length >= 5
+            ? isWide
+              ? 13.8
+              : 10.6
+            : isWide
+              ? 15.5
+              : 12.0;
+
+      const colSpecs: PdfColSpec[] = [
+        { fixed: isWide ? 9 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
+        { fixed: isWide ? 21 : 15.5, halign: 'center' }, // NIS
+        { weight: 2.5, min: isWide ? 42 : 28, halign: 'left' }, // Nama
+        ...(showDetailedSlm
+          ? slmNums.map(
+              (): PdfColSpec => ({
+                fixed: slmColW,
+                halign: 'center',
+              })
+            )
+          : []),
+        { fixed: isWide ? 16 : 12.5, halign: 'center' }, // Rata SLM
+        { fixed: isWide ? 14.5 : 11.5, halign: 'center' }, // ASAS
+        { fixed: isWide ? 14 : 11.5, halign: 'center', fontStyle: 'bold' }, // NA
+        { fixed: isWide ? 14 : 11.5, halign: 'center' }, // KKTP
+        { weight: 1.5, min: isWide ? 34 : 25, max: 52, halign: 'left', fontStyle: 'bold' }, // Status
+      ];
+
+      const headRow = [
+        'No',
+        'NIS',
+        'Nama Peserta Didik',
+        ...(showDetailedSlm ? slmNums.map((n) => `LM ${n}`) : []),
+        isWide ? 'Rata SLM' : 'Rata\nSLM',
+        'ASAS',
+        'NA',
+        'KKTP',
+        'Status Ketercapaian',
+      ];
+
+      const liveRows = subjectReport.rows.map((r, idx) => [
+        idx + 1,
+        r.nis || '-',
+        r.namaLengkap,
+        ...(showDetailedSlm
+          ? slmNums.map((n) => {
+              const sc = r.slmScores[n]?.score;
+              return sc !== null && sc !== undefined ? sc : '-';
+            })
+          : []),
+        r.rataSlm !== null ? r.rataSlm : '-',
+        r.asas.score !== null ? r.asas.score : '-',
+        r.nilaiAkhir !== null ? r.nilaiAkhir : '-',
+        r.kktp || subjectKktp,
+        r.status,
+      ]);
+
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(legerFont, isWide ? 1.5 : 1.0),
+        startY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        colSpecs,
+        head: [headRow],
+        body: cleanTableRows(
+          liveRows.length > 0
+            ? liveRows
+            : [
+                [
+                  '-',
+                  '-',
+                  'Belum ada data peserta didik pada rombel ini.',
+                  ...Array(Math.max(0, totalCols - 3)).fill('-'),
+                ],
+              ]
+        ),
+      });
+
+      totalSiswa = subjectReport.summary.totalSiswa || rombelStudents.length;
+      gradedCount = subjectReport.summary.siswaDinilai;
+      avg = gradedCount > 0 ? subjectReport.summary.rataRataKelas.toFixed(1) : '0.0';
+      maxVal = gradedCount > 0 ? subjectReport.summary.nilaiTertinggi : 0;
+      minVal = gradedCount > 0 ? subjectReport.summary.nilaiTerendah : 0;
+      tercapai = subjectReport.summary.tercapai;
+      bimbingan = subjectReport.summary.perluBimbingan;
+      belum = subjectReport.summary.belumTercapai;
+      pctTercapai = gradedCount > 0 ? subjectReport.summary.persenKetuntasan.toFixed(1) : '0.0';
+    } else {
+      const rows = rombelStudents.map((st, idx) => {
+        const a = assessments.find((x) => x.studentId === st.id && x.subjectId === subjectObj?.id);
+        return [
+          idx + 1,
+          st.nis || '-',
+          st.namaLengkap,
+          a ? a.tp1 : '-',
+          a ? a.tp2 : '-',
+          a ? a.tp3 : '-',
+          a ? a.tp4 : '-',
+          a ? a.sts : '-',
+          a ? a.sas : '-',
+          a ? a.nilaiAkhir : '-',
+          a ? a.kktpAcuan : subjectKktp,
+          a ? a.statusKetercapaian : 'Belum Dinilai',
+        ];
+      });
+
+      const legerFont = isWide ? 7.8 : 6.8;
+      const scoreW = isWide ? 14.5 : 10.5;
+      renderBalancedTable(doc, {
+        ...getPrimaryTableStyles(legerFont, isWide ? 1.8 : 1.0),
+        startY,
+        margin: tableMargin,
+        tableWidth: contentWidth,
+        colSpecs: [
+          { fixed: isWide ? 9.5 : 8, halign: 'center', fontStyle: 'bold' }, // No
+          { fixed: isWide ? 22 : 16.5, halign: 'center' }, // NIS
+          { weight: 2.6, min: isWide ? 45 : 28, halign: 'left' }, // Nama
+          { fixed: scoreW, halign: 'center' }, // TP1
+          { fixed: scoreW, halign: 'center' }, // TP2
+          { fixed: scoreW, halign: 'center' }, // TP3
+          { fixed: scoreW, halign: 'center' }, // TP4
+          { fixed: scoreW, halign: 'center' }, // STS
+          { fixed: scoreW, halign: 'center' }, // SAS
+          { fixed: isWide ? 15 : 11, halign: 'center', fontStyle: 'bold' }, // NA
+          { fixed: isWide ? 15.5 : 12.5, halign: 'center' }, // KKTP
+          { weight: 1.7, min: isWide ? 36 : 25, max: 56, halign: 'left', fontStyle: 'bold' }, // Status
+        ],
+        head: [[
+          'No',
+          'NIS',
+          'Nama Peserta Didik',
+          'TP1',
+          'TP2',
+          'TP3',
+          'TP4',
+          'STS',
+          'SAS',
+          'NA',
+          'KKTP',
+          'Status Ketercapaian',
+        ]],
+        body: cleanTableRows(
+          rows.length > 0
+            ? rows
+            : [['-', '-', 'Belum ada data peserta didik pada rombel ini.', '-', '-', '-', '-', '-', '-', '-', '-', '-']]
+        ),
+      });
+
+      gradedCount = legacyGraded.length;
+      avg =
+        legacyGraded.length > 0
+          ? (legacyGraded.reduce((acc, g) => acc + g.nilaiAkhir, 0) / legacyGraded.length).toFixed(1)
+          : '0.0';
+      maxVal = legacyGraded.length > 0 ? Math.max(...legacyGraded.map((g) => g.nilaiAkhir)) : 0;
+      minVal = legacyGraded.length > 0 ? Math.min(...legacyGraded.map((g) => g.nilaiAkhir)) : 0;
+      tercapai = legacyGraded.filter((g) => g.statusKetercapaian === 'Tercapai').length;
+      bimbingan = legacyGraded.filter((g) => g.statusKetercapaian === 'Perlu Bimbingan').length;
+      belum = legacyGraded.filter((g) => g.statusKetercapaian === 'Belum Tercapai').length;
+      pctTercapai = legacyGraded.length > 0 ? ((tercapai / legacyGraded.length) * 100).toFixed(1) : '0.0';
+    }
 
     const afterTableY = ensureSpace(doc, getLastTableY(doc, startY + 20) + 6.5, 24);
     const sumFont = isWide ? 7.8 : 6.8;
@@ -1643,7 +1842,7 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
         isWide ? '% Tuntas' : '%\nTuntas',
       ]],
       body: cleanTableRows([[
-        `${graded.length} dari ${rombelStudents.length} siswa dinilai`,
+        `${gradedCount} dari ${totalSiswa} siswa dinilai`,
         avg,
         maxVal,
         minVal,
@@ -1654,13 +1853,29 @@ export function generatePdfReport(options: PdfGenerationOptions): void {
       ]]),
     });
 
-    const finalY = getLastTableY(doc, afterTableY + 18);
-    drawSignatureBlock(doc, schoolProfile, finalY, {
+    const noteY = getLastTableY(doc, afterTableY + 18) + 4.5;
+    const afterNoteY = drawNoteLines(
+      doc,
+      [
+        {
+          text: useLiveSlmAsas
+            ? `Keterangan: KKTP = ${subjectKktp} (Tercapai >= ${subjectKktp}, Perlu Bimbingan ${Math.max(0, subjectKktp - 10)}-${subjectKktp - 1}, Belum Tercapai < ${Math.max(0, subjectKktp - 10)}). Formula: ${subjectReport.formulaLabel} | Sumber: ${subjectReport.sourceModeLabel}.`
+            : `Keterangan: KKTP = ${subjectKktp} (Tercapai >= ${subjectKktp}, Perlu Bimbingan ${Math.max(0, subjectKktp - 10)}-${subjectKktp - 1}, Belum Tercapai < ${Math.max(0, subjectKktp - 10)}).`,
+          italic: true,
+          fontSize: 7.8,
+        },
+      ],
+      noteY
+    );
+
+    drawSignatureBlock(doc, schoolProfile, afterNoteY, {
       roleLabel: 'Guru Mata Pelajaran',
       nama: resolvedGm.nama,
       nbm: resolvedGm.nbm,
     });
-    fileName = `Leger_Analisis_${rombelObj?.namaRombel.replace(/\s+/g, '_') || 'Kelas'}_${subjectObj?.kodeMapel || 'Mapel'}_${paperSize}.pdf`;
+    const safeRombelName = (rombelObj?.namaRombel || 'Kelas').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const safeSubjectCode = (subjectObj?.kodeMapel || 'Mapel').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    fileName = `Leger_Analisis_${safeRombelName}_${safeSubjectCode}_${paperSize}.pdf`;
   } else {
     // profil_sekolah
     const startY = drawKopSurat(
@@ -4049,6 +4264,353 @@ export function generateSchoolCurriculumTargetPdf(params: {
 
   doc.save(`Rekap_Target_DayaSerap_TarafSerap_Sekolah_${paperSize}.pdf`);
 }
+
+export function generateStudentTpScoresPdf(params: {
+  schoolProfile: SchoolProfile | null;
+  report: SubjectFinalGradeReport;
+  paperSize: PaperSize;
+  orientation?: PaperOrientation;
+  guruMapel?: { nama: string; nbm: string };
+}): void {
+  const { schoolProfile, report, paperSize, orientation = 'landscape', guruMapel } = params;
+  const rombel = report.rombel;
+  const subject = report.subject;
+  const kktp = report.kktp || 75;
+  const tpList = report.summary.classTpList;
+
+  const doc = createPdfDoc(paperSize, orientation);
+  const contentWidth = getContentWidth(doc);
+  const isWide = doc.internal.pageSize.getWidth() >= 260;
+  const tableMargin = getTableMargin();
+
+  const resolvedGm =
+    guruMapel && guruMapel.nama.trim()
+      ? { nama: guruMapel.nama.trim(), nbm: guruMapel.nbm.trim() }
+      : resolveGuruMapel({
+          subject,
+          rombelId: rombel?.id,
+          fallbackRombel: rombel,
+        });
+
+  const subtitle =
+    rombel && subject
+      ? `Rombel: ${rombel.namaRombel} (Kelas ${rombel.tingkat} / Fase ${rombel.fase})  •  Mapel: ${subject.namaMapel}${
+          resolvedGm.nama ? `  •  Guru Mapel: ${resolvedGm.nama}` : ''
+        }  •  KKTP ${kktp}`
+      : 'Laporan Capaian Nilai Tiap Tujuan Pembelajaran (TP) Peserta Didik';
+
+  let cursorY = drawKopSurat(
+    doc,
+    schoolProfile,
+    'Laporan Capaian Nilai Tiap Tujuan Pembelajaran (TP) Siswa',
+    subtitle
+  );
+
+  // Split TP columns into safe chunks so wide TP sets never crowd or overlap
+  const maxTpPerChunk = isWide ? 10 : 5;
+  const tpChunks: typeof tpList[] = [];
+  if (tpList.length === 0) {
+    tpChunks.push([]);
+  } else {
+    for (let i = 0; i < tpList.length; i += maxTpPerChunk) {
+      tpChunks.push(tpList.slice(i, i + maxTpPerChunk));
+    }
+  }
+
+  // Pre-compute student TP lookup maps and per-student TP averages
+  const studentMeta = report.rows.map((r) => {
+    const byCode = new Map(r.tpScores.map((t) => [t.kodeTp, t]));
+    const tpCount = r.tpScores.length;
+    const rataTp =
+      tpCount > 0
+        ? Math.round((r.tpScores.reduce((acc, t) => acc + t.nilai, 0) / tpCount) * 10) / 10
+        : null;
+    const tuntasTp = r.tpScores.filter((t) => t.nilai >= kktp).length;
+    return { row: r, byCode, tpCount, rataTp, tuntasTp };
+  });
+
+  const allStudentRataTp = studentMeta
+    .map((m) => m.rataTp)
+    .filter((v): v is number => v !== null);
+  const overallClassRataTp =
+    allStudentRataTp.length > 0
+      ? Math.round(
+          (allStudentRataTp.reduce((acc, v) => acc + v, 0) / allStudentRataTp.length) * 10
+        ) / 10
+      : null;
+
+  // Bagian 1: Matriks Nilai Tiap TP per Peserta Didik
+  tpChunks.forEach((chunk, chunkIdx) => {
+    const isLastChunk = chunkIdx === tpChunks.length - 1;
+    const hasTpCols = chunk.length > 0;
+    const compactHeader = chunk.length >= (isWide ? 6 : 4);
+
+    if (tpChunks.length > 1) {
+      const heading = hasTpCols
+        ? `Bagian 1.${chunkIdx + 1}: Matriks Nilai Siswa per TP (${chunk[0].kodeTp} s.d. ${
+            chunk[chunk.length - 1].kodeTp
+          })`
+        : 'Bagian 1: Matriks Nilai Siswa per TP';
+      cursorY = drawSectionHeading(doc, heading, chunkIdx === 0 ? cursorY : cursorY + 6, 32);
+    }
+
+    const tpHeaders = hasTpCols
+      ? chunk.map((tp) => (compactHeader ? tp.kodeTp.replace(/\./g, '\n') : tp.kodeTp))
+      : ['Nilai TP'];
+
+    const headRow = [
+      'No',
+      'NIS',
+      'Nama Peserta Didik',
+      ...tpHeaders,
+      ...(isLastChunk ? ['Rata\nTP', 'Tuntas\nTP', 'Nilai\nAkhir', 'Status'] : []),
+    ];
+
+    const bodyRows: (string | number)[][] = studentMeta.map((m, idx) => [
+      idx + 1,
+      m.row.nis || '-',
+      m.row.namaLengkap,
+      ...(hasTpCols
+        ? chunk.map((tp) => {
+            const found = m.byCode.get(tp.kodeTp);
+            return found ? String(found.nilai) : '-';
+          })
+        : ['-']),
+      ...(isLastChunk
+        ? [
+            m.rataTp !== null ? String(m.rataTp) : '-',
+            m.tpCount > 0 ? `${m.tuntasTp}/${m.tpCount}` : '-',
+            m.row.nilaiAkhir !== null ? String(m.row.nilaiAkhir) : '-',
+            m.row.status,
+          ]
+        : []),
+    ]);
+
+    // Append class average per TP row at the bottom of each chunk when data exists
+    const hasSummaryRow = bodyRows.length > 0 && hasTpCols;
+    if (hasSummaryRow) {
+      bodyRows.push([
+        '',
+        '',
+        'Rata-Rata Kelas per TP',
+        ...chunk.map((tp) => String(tp.rataNilai)),
+        ...(isLastChunk
+          ? [
+              overallClassRataTp !== null ? String(overallClassRataTp) : '-',
+              '-',
+              report.summary.siswaDinilai > 0 ? String(report.summary.rataRataKelas) : '-',
+              `${report.summary.persenKetuntasan}% Tuntas`,
+            ]
+          : []),
+      ]);
+    }
+
+    const tpColCount = hasTpCols ? chunk.length : 1;
+    const scoreFont =
+      tpColCount >= 8 ? (isWide ? 6.7 : 6.1) : tpColCount >= 5 ? (isWide ? 7.2 : 6.4) : isWide ? 7.7 : 7.0;
+
+    const colSpecs: PdfColSpec[] = [
+      { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
+      { fixed: isWide ? 18 : 15, halign: 'center' }, // NIS
+      { weight: 2.5, min: isWide ? 38 : 28, halign: 'left' }, // Nama
+      ...Array.from({ length: tpColCount }, (): PdfColSpec => ({
+        weight: 0.78,
+        min: isWide ? 11.5 : 10,
+        max: 19,
+        halign: 'center',
+      })),
+      ...(isLastChunk
+        ? [
+            { fixed: isWide ? 13 : 11, halign: 'center' as const, fontStyle: 'bold' as const }, // Rata TP
+            { fixed: isWide ? 14 : 11.5, halign: 'center' as const }, // Tuntas TP
+            { fixed: isWide ? 13.5 : 11.5, halign: 'center' as const, fontStyle: 'bold' as const }, // NA
+            { weight: 1.35, min: isWide ? 24 : 19, max: 36, halign: 'left' as const, fontStyle: 'bold' as const }, // Status
+          ]
+        : []),
+    ];
+
+    const summaryRowIdx = hasSummaryRow ? bodyRows.length - 1 : -1;
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(scoreFont, isWide ? 1.3 : 0.9),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs,
+      head: [cleanTableRows([headRow])[0]],
+      body: cleanTableRows(
+        bodyRows.length > 0
+          ? bodyRows
+          : [
+              [
+                '-',
+                '-',
+                'Belum ada data peserta didik atau skor butir soal per TP pada mapel ini.',
+                ...Array(Math.max(0, headRow.length - 3)).fill('-'),
+              ],
+            ]
+      ),
+      didParseCell: (data) => {
+        if (data.section !== 'body') return;
+        if (hasSummaryRow && data.row.index === summaryRowIdx) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = PDF_THEME.redSoftBg;
+          data.cell.styles.lineColor = PDF_THEME.redBorder;
+          return;
+        }
+        if (hasTpCols && data.column.index >= 3 && data.column.index < 3 + chunk.length) {
+          const stMeta = studentMeta[data.row.index];
+          const tpItem = chunk[data.column.index - 3];
+          const sc = stMeta?.byCode.get(tpItem.kodeTp)?.nilai;
+          if (sc !== undefined) {
+            if (sc < kktp) {
+              data.cell.styles.textColor = [185, 28, 28];
+              data.cell.styles.fontStyle = 'bold';
+            } else {
+              data.cell.styles.textColor = [6, 95, 70];
+            }
+          }
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 25);
+  });
+
+  // Bagian 2: Rekapitulasi & Deskripsi Setiap Tujuan Pembelajaran (TP)
+  if (tpList.length > 0) {
+    cursorY = drawSectionHeading(
+      doc,
+      `Bagian 2: Rekapitulasi Ketercapaian & Deskripsi Tujuan Pembelajaran (${tpList.length} TP)`,
+      cursorY + 6.5,
+      34
+    );
+
+    const tpDescRows = tpList.map((tp, idx) => [
+      idx + 1,
+      tp.kodeTp,
+      tp.deskripsi,
+      String(tp.rataNilai),
+      String(tp.nilaiTertinggi),
+      String(tp.nilaiTerendah),
+      `${tp.tuntasCount}/${tp.jumlahSiswa}`,
+      `${tp.persenTuntas}%`,
+      tp.rataNilai >= kktp ? 'Memenuhi KKTP' : 'Perlu Penguatan',
+    ]);
+
+    renderBalancedTable(doc, {
+      ...getPrimaryTableStyles(isWide ? 7.3 : 6.7, isWide ? 1.5 : 1.0),
+      startY: cursorY,
+      margin: tableMargin,
+      tableWidth: contentWidth,
+      colSpecs: [
+        { fixed: isWide ? 8.5 : 7.5, halign: 'center', fontStyle: 'bold' }, // No
+        { fixed: isWide ? 19 : 16, halign: 'center', fontStyle: 'bold' }, // Kode TP
+        { weight: 3.4, min: isWide ? 60 : 40, halign: 'left' }, // Deskripsi TP
+        { fixed: isWide ? 15 : 12.5, halign: 'center', fontStyle: 'bold' }, // Rata Kelas
+        { fixed: isWide ? 14 : 11.5, halign: 'center' }, // Tertinggi
+        { fixed: isWide ? 14 : 11.5, halign: 'center' }, // Terendah
+        { fixed: isWide ? 16 : 13.5, halign: 'center' }, // Tuntas
+        { fixed: isWide ? 14.5 : 12, halign: 'center', fontStyle: 'bold' }, // % Tuntas
+        { weight: 1.35, min: isWide ? 24 : 20, max: 36, halign: 'left', fontStyle: 'bold' }, // Keterangan
+      ],
+      head: [[
+        'No',
+        'Kode TP',
+        'Deskripsi Tujuan Pembelajaran (TP)',
+        'Rata\nKelas',
+        'Tertinggi',
+        'Terendah',
+        'Tuntas\nKKTP',
+        '%\nTuntas',
+        'Keterangan',
+      ]],
+      body: cleanTableRows(tpDescRows),
+      didParseCell: (data) => {
+        if (data.section === 'body' && tpList[data.row.index]) {
+          const tp = tpList[data.row.index];
+          if (data.column.index === 3 || data.column.index === 8) {
+            data.cell.styles.textColor = tp.rataNilai < kktp ? [185, 28, 28] : [6, 95, 70];
+          }
+        }
+      },
+    });
+
+    cursorY = getLastTableY(doc, cursorY + 25);
+  }
+
+  // Ringkasan Analisis Capaian TP (Crimson Red Summary Table)
+  const afterTablesY = ensureSpace(doc, cursorY + 6.5, 24);
+  const tpBelowKktpCount = tpList.filter((tp) => tp.rataNilai < kktp).length;
+  const avgPersenTuntasTp =
+    tpList.length > 0
+      ? (tpList.reduce((acc, tp) => acc + tp.persenTuntas, 0) / tpList.length).toFixed(1)
+      : '0.0';
+  const studentsWithTp = studentMeta.filter((m) => m.tpCount > 0).length;
+
+  renderBalancedTable(doc, {
+    ...getSummaryRedTableStyles(isWide ? 7.4 : 6.6, isWide ? 1.5 : 1.0),
+    startY: afterTablesY,
+    margin: tableMargin,
+    tableWidth: contentWidth,
+    colSpecs: [
+      { weight: 2.1, min: 32, halign: 'left', fillColor: PDF_THEME.white },
+      { weight: 1.0, min: 15, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      { weight: 1.1, min: 16, halign: 'center', fillColor: PDF_THEME.white },
+      { weight: 1.5, min: 22, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      { weight: 1.5, min: 22, halign: 'center', fillColor: PDF_THEME.white },
+      { weight: 1.1, min: 16, halign: 'center', fillColor: PDF_THEME.redSoftBg },
+      { weight: 1.1, min: 16, halign: 'center', fillColor: PDF_THEME.white },
+    ],
+    head: [[
+      'Ringkasan Capaian Nilai TP',
+      'Jml TP\nTerukur',
+      'Rata\nCapaian TP',
+      'TP Tertinggi Kelas',
+      'TP Terendah Kelas',
+      'TP < KKTP',
+      'Rata %\nTuntas TP',
+    ]],
+    body: cleanTableRows([[
+      `${studentsWithTp} dari ${report.summary.totalSiswa} siswa terdata TP`,
+      String(tpList.length),
+      overallClassRataTp !== null ? String(overallClassRataTp) : '-',
+      report.summary.classTpTertinggi
+        ? `${report.summary.classTpTertinggi.kodeTp} (${report.summary.classTpTertinggi.rataNilai})`
+        : '-',
+      report.summary.classTpTerendah
+        ? `${report.summary.classTpTerendah.kodeTp} (${report.summary.classTpTerendah.rataNilai})`
+        : '-',
+      `${tpBelowKktpCount} TP`,
+      `${avgPersenTuntasTp}%`,
+    ]]),
+  });
+
+  const noteY = getLastTableY(doc, afterTablesY + 18) + 4.5;
+  const afterNoteY = drawNoteLines(
+    doc,
+    [
+      {
+        text: `Keterangan: Nilai tiap TP (skala 0-100) dihitung otomatis dari persentase skor perolehan seluruh butir soal SLM & ASAS yang dipetakan ke kode TP tersebut. Acuan KKTP = ${kktp} (nilai hijau >= ${kktp} memenuhi KKTP, nilai merah < ${kktp} perlu penguatan).`,
+        italic: true,
+        fontSize: 7.6,
+      },
+    ],
+    noteY
+  );
+
+  drawSignatureBlock(doc, schoolProfile, afterNoteY, {
+    roleLabel: 'Guru Mata Pelajaran',
+    nama: resolvedGm.nama,
+    nbm: resolvedGm.nbm,
+  });
+  addPageFooters(doc, paperSize);
+
+  const safeRombel = (rombel?.namaRombel || 'Kelas').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const safeSubj = (subject?.kodeMapel || 'Mapel').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`Laporan_Capaian_Nilai_TP_${safeRombel}_${safeSubj}_${paperSize}.pdf`);
+}
+
 
 
 

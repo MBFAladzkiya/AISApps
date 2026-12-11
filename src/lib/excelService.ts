@@ -2638,5 +2638,159 @@ export function exportSchoolCurriculumTargetExcel(params: {
   XLSX.writeFile(wb, `Rekap_Target_DayaSerap_TarafSerap_Sekolah_${sem}.xlsx`);
 }
 
+export function exportStudentTpScoresExcel(params: {
+  schoolProfile: SchoolProfile | null;
+  report: SubjectFinalGradeReport;
+  guruMapel?: { nama: string; nbm: string };
+}): void {
+  const { schoolProfile, report, guruMapel } = params;
+  const wb = XLSX.utils.book_new();
+  const rombel = report.rombel;
+  const subject = report.subject;
+  const kktp = report.kktp || 75;
+  const tpList = report.summary.classTpList;
+  const tpYear = schoolProfile?.tahunPelajaran || rombel?.tahunPelajaran || '2026/2027';
+  const sem = schoolProfile?.semester || rombel?.semester || 'Gasal';
+
+  // Sheet 1: Matriks Nilai Tiap TP Siswa
+  const meta: (string | number)[][] = [
+    ['LAPORAN CAPAIAN NILAI TIAP TUJUAN PEMBELAJARAN (TP) PESERTA DIDIK'],
+    ['Satuan Pendidikan', schoolProfile?.namaSekolah || 'Sekolah Dasar'],
+    [
+      'Rombel / Kelas',
+      rombel ? `${rombel.namaRombel} (Kelas ${rombel.tingkat} / Fase ${rombel.fase})` : '-',
+    ],
+    ['Mata Pelajaran', subject ? `[${subject.kodeMapel}] ${subject.namaMapel}` : '-'],
+    ['KKTP', kktp],
+    ['Guru Mata Pelajaran', guruMapel?.nama || '-'],
+    ['Tahun Pelajaran / Semester', `${tpYear} / ${sem}`],
+    [],
+  ];
+
+  const matrixHead = [
+    'No',
+    'NIS',
+    'Nama Peserta Didik',
+    ...tpList.map((tp) => tp.kodeTp),
+    'Rata-Rata TP',
+    'TP Tuntas',
+    'TP Tertinggi',
+    'TP Terendah',
+    'Nilai Akhir',
+    'Status KKTP',
+  ];
+
+  const matrixBody: (string | number)[][] = report.rows.map((r, idx) => {
+    const byCode = new Map(r.tpScores.map((t) => [t.kodeTp, t]));
+    const tpCount = r.tpScores.length;
+    const rataTp =
+      tpCount > 0
+        ? Math.round((r.tpScores.reduce((acc, t) => acc + t.nilai, 0) / tpCount) * 10) / 10
+        : '-';
+    const tuntasTp = r.tpScores.filter((t) => t.nilai >= kktp).length;
+
+    return [
+      idx + 1,
+      r.nis || '-',
+      r.namaLengkap,
+      ...tpList.map((tp) => {
+        const found = byCode.get(tp.kodeTp);
+        return found ? found.nilai : '-';
+      }),
+      rataTp,
+      tpCount > 0 ? `${tuntasTp}/${tpCount}` : '-',
+      r.tpTertinggi ? `${r.tpTertinggi.kodeTp} (${r.tpTertinggi.nilai})` : '-',
+      r.tpTerendah ? `${r.tpTerendah.kodeTp} (${r.tpTerendah.nilai})` : '-',
+      r.nilaiAkhir !== null ? r.nilaiAkhir : '-',
+      r.status,
+    ];
+  });
+
+  if (tpList.length > 0) {
+    matrixBody.push([
+      '',
+      '',
+      'RATA-RATA KELAS PER TP',
+      ...tpList.map((tp) => tp.rataNilai),
+      '',
+      '',
+      report.summary.classTpTertinggi
+        ? `${report.summary.classTpTertinggi.kodeTp} (${report.summary.classTpTertinggi.rataNilai})`
+        : '-',
+      report.summary.classTpTerendah
+        ? `${report.summary.classTpTerendah.kodeTp} (${report.summary.classTpTerendah.rataNilai})`
+        : '-',
+      report.summary.siswaDinilai > 0 ? report.summary.rataRataKelas : '-',
+      `${report.summary.persenKetuntasan}% Tuntas`,
+    ]);
+  }
+
+  const wsMatrix = XLSX.utils.aoa_to_sheet([...meta, matrixHead, ...matrixBody]);
+  wsMatrix['!cols'] = [
+    { wch: 5 },
+    { wch: 12 },
+    { wch: 30 },
+    ...tpList.map(() => ({ wch: 11 })),
+    { wch: 13 },
+    { wch: 11 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 18 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsMatrix, 'Matriks_Nilai_TP_Siswa');
+
+  // Sheet 2: Rekap & Deskripsi Tiap TP
+  const descHead = [
+    'No',
+    'Kode TP',
+    'Lingkup Materi',
+    'Deskripsi Tujuan Pembelajaran',
+    'Jumlah Siswa',
+    'Rata-Rata Kelas',
+    'Tertinggi',
+    'Terendah',
+    'Siswa Tuntas',
+    'Belum Tuntas',
+    '% Ketuntasan',
+    'Keterangan',
+  ];
+  const descBody = tpList.map((tp, idx) => [
+    idx + 1,
+    tp.kodeTp,
+    `LM ${tp.lmNumber}`,
+    tp.deskripsi,
+    tp.jumlahSiswa,
+    tp.rataNilai,
+    tp.nilaiTertinggi,
+    tp.nilaiTerendah,
+    tp.tuntasCount,
+    tp.belumTuntasCount,
+    tp.persenTuntas,
+    tp.rataNilai >= kktp ? 'Memenuhi KKTP' : 'Perlu Penguatan',
+  ]);
+  const wsDesc = XLSX.utils.aoa_to_sheet([descHead, ...descBody]);
+  wsDesc['!cols'] = [
+    { wch: 5 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 54 },
+    { wch: 13 },
+    { wch: 15 },
+    { wch: 11 },
+    { wch: 11 },
+    { wch: 13 },
+    { wch: 13 },
+    { wch: 14 },
+    { wch: 18 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsDesc, 'Rekap_Deskripsi_TP');
+
+  const safeRombel = (rombel?.namaRombel || 'Kelas').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const safeSubj = (subject?.kodeMapel || 'Mapel').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  XLSX.writeFile(wb, `Laporan_Capaian_Nilai_TP_${safeRombel}_${safeSubj}_${sem}.xlsx`);
+}
+
+
 
 

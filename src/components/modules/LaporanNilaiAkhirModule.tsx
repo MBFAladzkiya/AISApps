@@ -12,6 +12,7 @@ import {
   Download,
   FileSpreadsheet,
   Grid3X3,
+  ListChecks,
   Printer,
   Search,
   SlidersHorizontal,
@@ -30,11 +31,13 @@ import {
 import {
   exportClassFinalLedgerExcel,
   exportFinalGradeSubjectExcel,
+  exportStudentTpScoresExcel,
   exportTpExtremesPerSubjectExcel,
 } from '../../lib/excelService';
 import {
   generateClassFinalLedgerPdf,
   generateFinalGradeSubjectPdf,
+  generateStudentTpScoresPdf,
   generateTpExtremesPerSubjectPdf,
 } from '../../lib/pdfService';
 import {
@@ -45,7 +48,7 @@ import {
 } from '../../types/siakad';
 import { GuruMapelBar } from '../GuruMapelBar';
 
-type ViewMode = 'per_mapel' | 'semua_mapel' | 'tp_tertinggi_terendah';
+type ViewMode = 'per_mapel' | 'capaian_tp_siswa' | 'semua_mapel' | 'tp_tertinggi_terendah';
 type TpReportSubView = 'per_mapel_rekap' | 'per_siswa_matriks';
 
 interface LaporanNilaiAkhirModuleProps {
@@ -390,6 +393,25 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
         'success',
         `Laporan Nilai Akhir ${selectedSubject.namaMapel} (${paperSize}) berhasil diunduh.`
       );
+    } else if (viewMode === 'capaian_tp_siswa') {
+      if (!selectedSubject) {
+        pushToast('error', 'Pilih mata pelajaran terlebih dahulu.');
+        return;
+      }
+      generateStudentTpScoresPdf({
+        schoolProfile,
+        report: subjectReport,
+        paperSize,
+        orientation: 'landscape',
+        guruMapel: {
+          nama: guruMapelNama.trim(),
+          nbm: guruMapelNbm.trim(),
+        },
+      });
+      pushToast(
+        'success',
+        `Laporan Capaian Nilai Tiap TP ${selectedSubject.namaMapel} (${paperSize}) berhasil diunduh.`
+      );
     } else if (viewMode === 'tp_tertinggi_terendah') {
       generateTpExtremesPerSubjectPdf({
         schoolProfile,
@@ -436,6 +458,23 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
       pushToast(
         'success',
         `File Excel Nilai Akhir ${selectedSubject.namaMapel} berhasil diekspor.`
+      );
+    } else if (viewMode === 'capaian_tp_siswa') {
+      if (!selectedSubject) {
+        pushToast('error', 'Pilih mata pelajaran terlebih dahulu.');
+        return;
+      }
+      exportStudentTpScoresExcel({
+        schoolProfile,
+        report: subjectReport,
+        guruMapel: {
+          nama: guruMapelNama.trim(),
+          nbm: guruMapelNbm.trim(),
+        },
+      });
+      pushToast(
+        'success',
+        `File Excel Capaian Nilai Tiap TP ${selectedSubject.namaMapel} berhasil diekspor.`
       );
     } else if (viewMode === 'tp_tertinggi_terendah') {
       exportTpExtremesPerSubjectExcel({
@@ -553,6 +592,18 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
             </button>
             <button
               type="button"
+              onClick={() => setViewMode('capaian_tp_siswa')}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                viewMode === 'capaian_tp_siswa'
+                  ? 'bg-white dark:bg-slate-900 text-navy-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              <ListChecks className="w-4 h-4 shrink-0" />
+              <span>Capaian Nilai Tiap TP</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode('semua_mapel')}
               className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 viewMode === 'semua_mapel'
@@ -615,7 +666,13 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
 
         {/* Selectors Row */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
-          <div className={viewMode === 'per_mapel' ? 'md:col-span-4' : 'md:col-span-5'}>
+          <div
+            className={
+              viewMode === 'per_mapel' || viewMode === 'capaian_tp_siswa'
+                ? 'md:col-span-4'
+                : 'md:col-span-5'
+            }
+          >
             <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
               Kelas / Rombongan Belajar
             </label>
@@ -636,7 +693,7 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
             </select>
           </div>
 
-          {viewMode === 'per_mapel' && (
+          {(viewMode === 'per_mapel' || viewMode === 'capaian_tp_siswa') && (
             <div className="md:col-span-4">
               <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                 Mata Pelajaran
@@ -659,7 +716,13 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
             </div>
           )}
 
-          <div className={viewMode === 'per_mapel' ? 'md:col-span-4' : 'md:col-span-4'}>
+          <div
+            className={
+              viewMode === 'per_mapel' || viewMode === 'capaian_tp_siswa'
+                ? 'md:col-span-4'
+                : 'md:col-span-4'
+            }
+          >
             <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
               Metode Rata-Rata Nilai Akhir
             </label>
@@ -677,7 +740,7 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
             </select>
           </div>
 
-          {viewMode !== 'per_mapel' && (
+          {viewMode !== 'per_mapel' && viewMode !== 'capaian_tp_siswa' && (
             <div className="md:col-span-3">
               <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                 Sumber Nilai
@@ -697,7 +760,7 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
         {/* Calculation Source & Rounding Controls */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
-            {viewMode === 'per_mapel' && (
+            {(viewMode === 'per_mapel' || viewMode === 'capaian_tp_siswa') && (
               <div className="flex items-center gap-2">
                 <span className="font-medium text-slate-700 dark:text-slate-300">Sumber:</span>
                 <select
@@ -729,13 +792,15 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Calculator className="w-3.5 h-3.5 text-navy-700 dark:text-navy-400 shrink-0" />
             <span>
-              {viewMode === 'per_mapel' ? subjectReport.formulaLabel : classLedger.formulaLabel}
+              {viewMode === 'per_mapel' || viewMode === 'capaian_tp_siswa'
+                ? subjectReport.formulaLabel
+                : classLedger.formulaLabel}
             </span>
           </div>
         </div>
 
-        {/* Signing Teacher Bar (Per Subject Mode) */}
-        {viewMode === 'per_mapel' && selectedSubject && (
+        {/* Signing Teacher Bar (Per Subject & Per TP Modes) */}
+        {(viewMode === 'per_mapel' || viewMode === 'capaian_tp_siswa') && selectedSubject && (
           <GuruMapelBar
             nama={guruMapelNama}
             nbm={guruMapelNbm}
@@ -826,6 +891,91 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
             </p>
           </div>
         </div>
+      ) : viewMode === 'capaian_tp_siswa' ? (
+        (() => {
+          const tpList = subjectReport.summary.classTpList;
+          const kktpVal = subjectReport.kktp || 75;
+          const avgTpAll =
+            tpList.length > 0
+              ? (tpList.reduce((acc, t) => acc + t.rataNilai, 0) / tpList.length).toFixed(1)
+              : '—';
+          const avgPersenTuntas =
+            tpList.length > 0
+              ? (tpList.reduce((acc, t) => acc + t.persenTuntas, 0) / tpList.length).toFixed(1)
+              : '0.0';
+          const belowKktp = tpList.filter((t) => t.rataNilai < kktpVal).length;
+          const gradedTpStudents = subjectReport.rows.filter((r) => r.tpScores.length > 0).length;
+          return (
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-medium">Jumlah TP Terukur</span>
+                  <ListChecks className="w-4 h-4 text-navy-700 dark:text-navy-400 shrink-0" />
+                </div>
+                <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-navy-800 dark:text-navy-300">
+                  {tpList.length}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {gradedTpStudents} dari {subjectReport.summary.totalSiswa} siswa terdata · KKTP {kktpVal}
+                </p>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-medium">Rata-Rata Capaian TP</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                </div>
+                <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                  {avgTpAll}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  Rata-rata ketuntasan TP {avgPersenTuntas}%
+                </p>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-medium">TP Tertinggi Kelas</span>
+                  <TrendingUp className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                </div>
+                <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                  {subjectReport.summary.classTpTertinggi
+                    ? subjectReport.summary.classTpTertinggi.rataNilai
+                    : '—'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                  {subjectReport.summary.classTpTertinggi
+                    ? `${subjectReport.summary.classTpTertinggi.kodeTp} · Tuntas ${subjectReport.summary.classTpTertinggi.persenTuntas}%`
+                    : 'Belum ada data butir soal TP'}
+                </p>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-medium">TP Terendah Kelas</span>
+                  <TrendingDown className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0" />
+                </div>
+                <p
+                  className={`mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums ${
+                    subjectReport.summary.classTpTerendah &&
+                    subjectReport.summary.classTpTerendah.rataNilai < kktpVal
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-amber-700 dark:text-amber-400'
+                  }`}
+                >
+                  {subjectReport.summary.classTpTerendah
+                    ? subjectReport.summary.classTpTerendah.rataNilai
+                    : '—'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                  {subjectReport.summary.classTpTerendah
+                    ? `${subjectReport.summary.classTpTerendah.kodeTp} · ${belowKktp} TP < KKTP`
+                    : 'Belum ada data butir soal TP'}
+                </p>
+              </div>
+            </div>
+          );
+        })()
       ) : viewMode === 'tp_tertinggi_terendah' ? (
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
@@ -1005,18 +1155,22 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
             <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
               {viewMode === 'per_mapel'
                 ? `Daftar Nilai Akhir & Capaian TP — ${selectedSubject?.namaMapel || 'Mata Pelajaran'} (${selectedRombel?.namaRombel || '-'})`
-                : viewMode === 'tp_tertinggi_terendah'
-                  ? `Laporan Nilai TP Tertinggi & TP Terendah Masing-Masing Mapel — ${selectedRombel?.namaRombel || '-'}`
-                  : `Leger Nilai Akhir Semua Mata Pelajaran — ${selectedRombel?.namaRombel || '-'}`}
+                : viewMode === 'capaian_tp_siswa'
+                  ? `Matriks Capaian Nilai Tiap TP Siswa — ${selectedSubject?.namaMapel || 'Mata Pelajaran'} (${selectedRombel?.namaRombel || '-'})`
+                  : viewMode === 'tp_tertinggi_terendah'
+                    ? `Laporan Nilai TP Tertinggi & TP Terendah Masing-Masing Mapel — ${selectedRombel?.namaRombel || '-'}`
+                    : `Leger Nilai Akhir Semua Mata Pelajaran — ${selectedRombel?.namaRombel || '-'}`}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {viewMode === 'per_mapel'
                 ? `Tanda (*) menunjukkan komponen Nilai Jadi R/P/Katrol · Capaian disusun otomatis dari nilai TP tertinggi & terendah tiap siswa.`
-                : viewMode === 'tp_tertinggi_terendah'
-                  ? tpSubView === 'per_mapel_rekap'
-                    ? 'Menampilkan nilai rata-rata TP tertinggi dan TP terendah setiap mata pelajaran. Klik nama mapel untuk melihat seluruh TP terukur.'
-                    : 'Menampilkan pasangan nilai TP tertinggi (↑) dan TP terendah (↓) masing-masing peserta didik pada setiap mata pelajaran.'
-                  : 'Klik baris siswa untuk membuka rincian capaian TP tertinggi & terendah per mata pelajaran, atau klik kode mapel pada header.'}
+                : viewMode === 'capaian_tp_siswa'
+                  ? `Menampilkan perolehan nilai setiap Tujuan Pembelajaran (skala 0–100) dari seluruh butir soal SLM & ASAS. Arahkan kursor pada nilai untuk melihat rasio skor & deskripsi TP.`
+                  : viewMode === 'tp_tertinggi_terendah'
+                    ? tpSubView === 'per_mapel_rekap'
+                      ? 'Menampilkan nilai rata-rata TP tertinggi dan TP terendah setiap mata pelajaran. Klik nama mapel untuk melihat seluruh TP terukur.'
+                      : 'Menampilkan pasangan nilai TP tertinggi (↑) dan TP terendah (↓) masing-masing peserta didik pada setiap mata pelajaran.'
+                    : 'Klik baris siswa untuk membuka rincian capaian TP tertinggi & terendah per mata pelajaran, atau klik kode mapel pada header.'}
             </p>
           </div>
 
@@ -1059,7 +1213,221 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
           </div>
         </div>
 
-        {viewMode === 'per_mapel' ? (
+        {viewMode === 'capaian_tp_siswa' ? (
+          subjectReport.summary.classTpList.length === 0 ? (
+            <div className="px-6 py-14 text-center">
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Belum ada data skor butir soal per TP untuk {selectedSubject?.namaMapel || 'mapel ini'} di {selectedRombel?.namaRombel || 'rombel ini'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-lg mx-auto leading-relaxed">
+                Pastikan butir soal SLM/ASAS telah dipetakan ke kode TP (misalnya LM1.TP1, LM1.TP2) dan skor siswa sudah diisi pada modul Input Butir Soal.
+              </p>
+              {onNavigate && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('input_butir_soal')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-navy-800 hover:bg-navy-900 rounded-lg transition-colors"
+                  >
+                    <span>Buka Input Butir Soal SLM / ASAS</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <th className="px-3 py-2.5 text-center w-10 sticky left-0 bg-slate-50 dark:bg-slate-800/95 z-10">
+                      No
+                    </th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">NIS</th>
+                    <th className="px-3 py-2.5 min-w-[200px]">Nama Peserta Didik</th>
+                    {subjectReport.summary.classTpList.map((tp) => (
+                      <th
+                        key={tp.kodeTp}
+                        title={`${tp.kodeTp}: ${tp.deskripsi}`}
+                        className="px-2.5 py-2.5 text-center whitespace-nowrap cursor-help"
+                      >
+                        <div className="font-mono font-bold text-navy-800 dark:text-navy-300">
+                          {tp.kodeTp}
+                        </div>
+                        <div className="text-[10px] font-normal text-slate-400 dark:text-slate-500">
+                          Rata {tp.rataNilai}
+                        </div>
+                      </th>
+                    ))}
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap bg-slate-100/70 dark:bg-slate-800">
+                      Rata TP
+                    </th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Tuntas TP</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">TP Tertinggi</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">TP Terendah</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap bg-slate-100/70 dark:bg-slate-800">
+                      Nilai Akhir
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs sm:text-[13px]">
+                  {filteredSubjectRows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={9 + subjectReport.summary.classTpList.length}
+                        className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
+                      >
+                        Tidak ada siswa yang sesuai dengan kata kunci pencarian.
+                      </td>
+                    </tr>
+                  ) : (
+                    <>
+                      {filteredSubjectRows.map((r, idx) => {
+                        const byCode = new Map(r.tpScores.map((t) => [t.kodeTp, t]));
+                        const tpCount = r.tpScores.length;
+                        const rataTp =
+                          tpCount > 0
+                            ? Math.round(
+                                (r.tpScores.reduce((acc, t) => acc + t.nilai, 0) / tpCount) * 10
+                              ) / 10
+                            : null;
+                        const tuntasTp = r.tpScores.filter(
+                          (t) => t.nilai >= subjectReport.kktp
+                        ).length;
+
+                        return (
+                          <tr
+                            key={r.studentId}
+                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                          >
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-500 dark:text-slate-400 sticky left-0 bg-white dark:bg-slate-900">
+                              {idx + 1}
+                            </td>
+                            <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                              {r.nis || '—'}
+                            </td>
+                            <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                              {r.namaLengkap}
+                            </td>
+                            {subjectReport.summary.classTpList.map((tp) => {
+                              const found = byCode.get(tp.kodeTp);
+                              const below = found !== undefined && found.nilai < subjectReport.kktp;
+                              return (
+                                <td
+                                  key={`${r.studentId}-${tp.kodeTp}`}
+                                  title={
+                                    found
+                                      ? `${tp.kodeTp}: Nilai ${found.nilai} (Skor ${found.totalSkor}/${found.totalSkorMax}) — ${tp.deskripsi}`
+                                      : `${tp.kodeTp}: Belum ada skor`
+                                  }
+                                  className={`px-2.5 py-2.5 text-center font-mono tabular-nums ${
+                                    found === undefined
+                                      ? 'text-slate-300 dark:text-slate-600'
+                                      : below
+                                        ? 'text-red-700 dark:text-red-400 font-bold bg-red-50/40 dark:bg-red-950/15'
+                                        : 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                  }`}
+                                >
+                                  {found !== undefined ? found.nilai : '—'}
+                                </td>
+                              );
+                            })}
+                            <td className="px-2.5 py-2.5 text-center font-mono tabular-nums font-bold text-slate-900 dark:text-white bg-slate-50/70 dark:bg-slate-800/40">
+                              {rataTp !== null ? rataTp : '—'}
+                            </td>
+                            <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {tpCount > 0 ? `${tuntasTp}/${tpCount}` : '—'}
+                            </td>
+                            <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                              {r.tpTertinggi
+                                ? `${r.tpTertinggi.kodeTp} (${r.tpTertinggi.nilai})`
+                                : '—'}
+                            </td>
+                            <td
+                              className={`px-2.5 py-2.5 text-center font-mono tabular-nums whitespace-nowrap ${
+                                r.tpTerendah && r.tpTerendah.nilai < subjectReport.kktp
+                                  ? 'text-red-700 dark:text-red-400 font-semibold'
+                                  : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {r.tpTerendah
+                                ? `${r.tpTerendah.kodeTp} (${r.tpTerendah.nilai})`
+                                : '—'}
+                            </td>
+                            <td className="px-2.5 py-2.5 text-center font-mono tabular-nums font-bold text-navy-900 dark:text-navy-200 bg-slate-50/70 dark:bg-slate-800/40">
+                              {r.nilaiAkhir !== null ? r.nilaiAkhir : '—'}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              {renderStatusText(r.status)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {/* Bottom Class Summary Row */}
+                      <tr className="bg-navy-50/70 dark:bg-navy-950/30 border-t-2 border-slate-200 dark:border-slate-700 font-semibold text-xs">
+                        <td
+                          colSpan={3}
+                          className="px-3 py-2.5 text-slate-900 dark:text-slate-100"
+                        >
+                          Rata-Rata Kelas &amp; % Tuntas per TP (KKTP {subjectReport.kktp})
+                        </td>
+                        {subjectReport.summary.classTpList.map((tp) => (
+                          <td
+                            key={`sum-${tp.kodeTp}`}
+                            className="px-2.5 py-2.5 text-center font-mono tabular-nums"
+                          >
+                            <div
+                              className={
+                                tp.rataNilai < subjectReport.kktp
+                                  ? 'text-red-700 dark:text-red-400 font-bold'
+                                  : 'text-emerald-700 dark:text-emerald-400 font-bold'
+                              }
+                            >
+                              {tp.rataNilai}
+                            </div>
+                            <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                              {tp.persenTuntas}%
+                            </div>
+                          </td>
+                        ))}
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-slate-900 dark:text-white">
+                          {(
+                            subjectReport.summary.classTpList.reduce(
+                              (acc, t) => acc + t.rataNilai,
+                              0
+                            ) / subjectReport.summary.classTpList.length
+                          ).toFixed(1)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          —
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                          {subjectReport.summary.classTpTertinggi
+                            ? `${subjectReport.summary.classTpTertinggi.kodeTp} (${subjectReport.summary.classTpTertinggi.rataNilai})`
+                            : '—'}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-red-700 dark:text-red-400 whitespace-nowrap">
+                          {subjectReport.summary.classTpTerendah
+                            ? `${subjectReport.summary.classTpTerendah.kodeTp} (${subjectReport.summary.classTpTerendah.rataNilai})`
+                            : '—'}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center font-mono tabular-nums font-bold text-navy-900 dark:text-navy-200">
+                          {subjectReport.summary.siswaDinilai > 0
+                            ? subjectReport.summary.rataRataKelas
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                          {subjectReport.summary.persenKetuntasan}% Tuntas
+                        </td>
+                      </tr>
+                    </>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : viewMode === 'per_mapel' ? (
           !subjectReport.hasAnyData ? (
             <div className="px-6 py-14 text-center">
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
@@ -2003,6 +2371,102 @@ export const LaporanNilaiAkhirModule: React.FC<LaporanNilaiAkhirModuleProps> = (
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Per-TP Description & Class Mastery Breakdown Card (Capaian Nilai Tiap TP Mode) */}
+      {viewMode === 'capaian_tp_siswa' && subjectReport.summary.classTpList.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+              Rekapitulasi &amp; Deskripsi Tiap Tujuan Pembelajaran ({subjectReport.summary.classTpList.length} TP)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Rincian kompetensi, rata-rata kelas, rentang nilai, serta persentase ketuntasan siswa terhadap KKTP ({subjectReport.kktp}) untuk masing-masing TP.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <th className="px-3 py-2.5 text-center w-10">No</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Kode TP</th>
+                  <th className="px-3 py-2.5 min-w-[280px]">Deskripsi Tujuan Pembelajaran</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Rata Kelas</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Tertinggi</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Terendah</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Tuntas KKTP</th>
+                  <th className="px-3 py-2.5 min-w-[150px]">% Ketuntasan</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Keterangan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs sm:text-[13px]">
+                {subjectReport.summary.classTpList.map((tp, idx) => {
+                  const belowKktp = tp.rataNilai < subjectReport.kktp;
+                  return (
+                    <tr
+                      key={tp.kodeTp}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top transition-colors"
+                    >
+                      <td className="px-3 py-3 text-center font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-3 font-mono font-bold text-navy-800 dark:text-navy-300 whitespace-nowrap">
+                        {tp.kodeTp}
+                      </td>
+                      <td className="px-3 py-3 text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {tp.deskripsi}
+                      </td>
+                      <td
+                        className={`px-2.5 py-3 text-center font-mono tabular-nums font-bold ${
+                          belowKktp
+                            ? 'text-red-700 dark:text-red-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {tp.rataNilai}
+                      </td>
+                      <td className="px-2.5 py-3 text-center font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {tp.nilaiTertinggi}
+                      </td>
+                      <td className="px-2.5 py-3 text-center font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {tp.nilaiTerendah}
+                      </td>
+                      <td className="px-2.5 py-3 text-center font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        {tp.tuntasCount}/{tp.jumlahSiswa} siswa
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                belowKktp ? 'bg-red-500' : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${Math.min(100, Math.max(0, tp.persenTuntas))}%` }}
+                            />
+                          </div>
+                          <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200 w-11 text-right">
+                            {tp.persenTuntas}%
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        {belowKktp ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[#FEF2F2] text-[#DC2626] border border-[#DC2626]/20 dark:bg-[#EF4444]/15 dark:text-[#EF4444] dark:border-[#EF4444]/30">
+                            Perlu Penguatan
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            Memenuhi KKTP
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

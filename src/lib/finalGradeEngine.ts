@@ -39,6 +39,11 @@ export interface ClassTpMasteryItem {
   kodeTp: string;
   deskripsi: string;
   rataNilai: number;
+  nilaiTertinggi: number;
+  nilaiTerendah: number;
+  tuntasCount: number;
+  belumTuntasCount: number;
+  persenTuntas: number;
   jumlahSiswa: number;
   lmNumber: number;
   tpNumber: number;
@@ -418,13 +423,51 @@ export function computeSubjectFinalGrades(params: {
     };
   }
 
-  // Match all SLM and ASAS records for this rombel + subject
-  const matchingItems = itemAssessments.filter(
+  // Match all SLM and ASAS records for this rombel + subject (with safe rombelNama fallback if rombelId changed)
+  const normRombelNama = (rombel.namaRombel || '').trim().toLowerCase();
+  const matchesRombel = (recRombelId: string, recRombelNama?: string) =>
+    recRombelId === rombel.id ||
+    (Boolean(normRombelNama) && (recRombelNama || '').trim().toLowerCase() === normRombelNama);
+
+  const exactItems = itemAssessments.filter(
     (ia) => ia.rombelId === rombel.id && ia.subjectId === subject.id
   );
-  const matchingProcs = gradeProcessings.filter(
+  const matchingItems =
+    exactItems.length > 0
+      ? exactItems
+      : itemAssessments.filter(
+          (ia) => matchesRombel(ia.rombelId, ia.rombelNama) && ia.subjectId === subject.id
+        );
+
+  const exactProcs = gradeProcessings.filter(
     (gp) => gp.rombelId === rombel.id && gp.subjectId === subject.id
   );
+  const matchingProcs =
+    exactProcs.length > 0
+      ? exactProcs
+      : gradeProcessings.filter(
+          (gp) => matchesRombel(gp.rombelId, gp.rombelNama) && gp.subjectId === subject.id
+        );
+
+  const countPopulatedScores = (ia: ItemAssessment): number =>
+    Object.values(ia.studentScores || {}).filter(
+      (row) => row && Object.keys(row).length > 0
+    ).length;
+
+  const pickBestItem = (candidates: ItemAssessment[]): ItemAssessment | null => {
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0];
+    return [...candidates].sort((a, b) => countPopulatedScores(b) - countPopulatedScores(a))[0];
+  };
+
+  const countPopulatedProc = (gp: GradeProcessing): number =>
+    Object.keys(gp.entries || {}).length;
+
+  const pickBestProc = (candidates: GradeProcessing[]): GradeProcessing | null => {
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0];
+    return [...candidates].sort((a, b) => countPopulatedProc(b) - countPopulatedProc(a))[0];
+  };
 
   const tpDescLookup = buildTpDescriptionLookup(competencyMappings, rombel, subject);
 
@@ -448,10 +491,12 @@ export function computeSubjectFinalGrades(params: {
   let slmUsingNilaiJadiCount = 0;
 
   candidateSlmNumbers.forEach((lmNum) => {
-    const item =
-      matchingItems.find((ia) => ia.mode === 'SLM' && ia.lmNumber === lmNum) || null;
-    const proc =
-      matchingProcs.find((gp) => gp.sourceMode === 'SLM' && gp.lmNumber === lmNum) || null;
+    const item = pickBestItem(
+      matchingItems.filter((ia) => ia.mode === 'SLM' && ia.lmNumber === lmNum)
+    );
+    const proc = pickBestProc(
+      matchingProcs.filter((gp) => gp.sourceMode === 'SLM' && gp.lmNumber === lmNum)
+    );
 
     const resolved = resolveComponentScoresForKey({
       mode: 'SLM',
@@ -471,8 +516,8 @@ export function computeSubjectFinalGrades(params: {
   });
 
   // Resolve ASAS component
-  const asasItem = matchingItems.find((ia) => ia.mode === 'ASAS') || null;
-  const asasProc = matchingProcs.find((gp) => gp.sourceMode === 'ASAS') || null;
+  const asasItem = pickBestItem(matchingItems.filter((ia) => ia.mode === 'ASAS'));
+  const asasProc = pickBestProc(matchingProcs.filter((gp) => gp.sourceMode === 'ASAS'));
   const asasResolved = resolveComponentScoresForKey({
     mode: 'ASAS',
     lmNumber: 0,
@@ -486,10 +531,29 @@ export function computeSubjectFinalGrades(params: {
   const hasAsas = asasResolved.hasData;
   const hasAnyData = activeSlmNumbers.length > 0 || hasAsas;
 
-  // Track class-wide TP averages across students
+  // Deduplicate matchingItems (best populated doc per SLM lmNumber and ASAS) so TP scores are never double-counted
+  const activeBestItems: ItemAssessment[] = [];
+  candidateSlmNumbers.forEach((lmNum) => {
+    const best = pickBestItem(
+      matchingItems.filter((ia) => ia.mode === 'SLM' && ia.lmNumber === lmNum)
+    );
+    if (best) activeBestItems.push(best);
+  });
+  if (asasItem) activeBestItems.push(asasItem);
+
+  // Track class-wide TP averages & mastery across students
   const classTpAccum = new Map<
     string,
-    { sumNilai: number; count: number; deskripsi: string; lmNumber: number; tpNumber: number }
+    {
+      sumNilai: number;
+      count: number;
+      maxNilai: number;
+      minNilai: number;
+      tuntasCount: number;
+      deskripsi: string;
+      lmNumber: number;
+      tpNumber: number;
+    }
   >();
 
   const rows: SubjectFinalGradeRow[] = rombelStudents.map((st) => {
@@ -532,13 +596,13 @@ export function computeSubjectFinalGrades(params: {
       }
     }
 
-    // Aggregate per-TP scores across all matching SLM & ASAS ItemAssessments
+    // Aggregate per-TP scores across all deduplicated active SLM & ASAS ItemAssessments
     const stTpMap = new Map<
       string,
       { obtained: number; max: number; lmNumber: number; tpNumber: number }
     >();
 
-    matchingItems.forEach((ia) => {
+    activeBestItems.forEach((ia) => {
       const stRow = ia.studentScores?.[st.id];
       if (!stRow || Object.keys(stRow).length === 0) return;
       (ia.questions || []).forEach((q) => {
@@ -571,16 +635,25 @@ export function computeSubjectFinalGrades(params: {
         const tpNumber = meta?.tpNumber || acc.tpNumber;
 
         // Add to class accumulator
-        const clsPrev = classTpAccum.get(kodeTp) || {
-          sumNilai: 0,
-          count: 0,
-          deskripsi,
-          lmNumber,
-          tpNumber,
-        };
-        clsPrev.sumNilai += nilai;
-        clsPrev.count += 1;
-        classTpAccum.set(kodeTp, clsPrev);
+        const clsPrev = classTpAccum.get(kodeTp);
+        if (clsPrev) {
+          clsPrev.sumNilai += nilai;
+          clsPrev.count += 1;
+          clsPrev.maxNilai = Math.max(clsPrev.maxNilai, nilai);
+          clsPrev.minNilai = Math.min(clsPrev.minNilai, nilai);
+          if (nilai >= kktp) clsPrev.tuntasCount += 1;
+        } else {
+          classTpAccum.set(kodeTp, {
+            sumNilai: nilai,
+            count: 1,
+            maxNilai: nilai,
+            minNilai: nilai,
+            tuntasCount: nilai >= kktp ? 1 : 0,
+            deskripsi,
+            lmNumber,
+            tpNumber,
+          });
+        }
 
         return {
           kodeTp,
@@ -640,14 +713,22 @@ export function computeSubjectFinalGrades(params: {
   });
 
   const classTpList: ClassTpMasteryItem[] = Array.from(classTpAccum.entries())
-    .map(([kodeTp, acc]) => ({
-      kodeTp,
-      deskripsi: acc.deskripsi,
-      rataNilai: acc.count > 0 ? round1(acc.sumNilai / acc.count) : 0,
-      jumlahSiswa: acc.count,
-      lmNumber: acc.lmNumber,
-      tpNumber: acc.tpNumber,
-    }))
+    .map(([kodeTp, acc]) => {
+      const belumTuntasCount = Math.max(0, acc.count - acc.tuntasCount);
+      return {
+        kodeTp,
+        deskripsi: acc.deskripsi,
+        rataNilai: acc.count > 0 ? round1(acc.sumNilai / acc.count) : 0,
+        nilaiTertinggi: acc.count > 0 ? acc.maxNilai : 0,
+        nilaiTerendah: acc.count > 0 ? acc.minNilai : 0,
+        tuntasCount: acc.tuntasCount,
+        belumTuntasCount,
+        persenTuntas: acc.count > 0 ? round1((acc.tuntasCount / acc.count) * 100) : 0,
+        jumlahSiswa: acc.count,
+        lmNumber: acc.lmNumber,
+        tpNumber: acc.tpNumber,
+      };
+    })
     .sort((a, b) => a.lmNumber - b.lmNumber || a.tpNumber - b.tpNumber || a.kodeTp.localeCompare(b.kodeTp));
 
   let classTpTertinggi: ClassTpMasteryItem | null = null;

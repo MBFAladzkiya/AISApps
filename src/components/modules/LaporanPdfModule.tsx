@@ -11,6 +11,7 @@ import {
 } from '../../lib/finalGradeEngine';
 import { computeRombelCurriculumReport } from '../../lib/curriculumAnalyticsEngine';
 import {
+  getKktpKey,
   resolveGuruMapel,
   type ActiveTab,
   type Assessment,
@@ -33,6 +34,15 @@ const REPORT_OPTIONS: {
     id: 'nilai_akhir_mapel',
     title: 'Laporan Nilai Akhir Mapel (SLM + ASAS)',
     desc: 'Rata-rata kumulatif seluruh SLM + ASAS per mata pelajaran, KKTP, dan tanda tangan Guru Mapel.',
+    defaultOrientation: 'landscape',
+    needsRombel: true,
+    needsSubject: true,
+    isCumulativeFinal: true,
+  },
+  {
+    id: 'capaian_tp_siswa',
+    title: 'Laporan Capaian Nilai Tiap TP Siswa',
+    desc: 'Matriks nilai perolehan setiap Tujuan Pembelajaran (TP) per siswa, rekap deskripsi TP, ketuntasan KKTP, dan TTD Guru Mapel.',
     defaultOrientation: 'landscape',
     needsRombel: true,
     needsSubject: true,
@@ -84,10 +94,11 @@ const REPORT_OPTIONS: {
   {
     id: 'leger_analisis',
     title: 'Leger Nilai & Analisis Ketercapaian KKTP',
-    desc: 'Rekap TP 1–4, STS, SAS, Nilai Akhir, persentase ketuntasan, dan ringkasan statistik.',
+    desc: 'Rekap nilai SLM (LM 1–10), ASAS, Nilai Akhir, KKTP, status ketercapaian, dan ringkasan statistik ketuntasan.',
     defaultOrientation: 'landscape',
     needsRombel: true,
     needsSubject: true,
+    isCumulativeFinal: true,
   },
   {
     id: 'profil_sekolah',
@@ -116,6 +127,7 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
     gradeProcessings,
     currentUserProfile,
     users,
+    pushToast,
   } = useSiakad();
 
   const [reportType, setReportType] = useState<PdfReportType>('nilai_akhir_mapel');
@@ -179,41 +191,64 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
   };
 
   const handleDownloadPdf = () => {
-    generatePdfReport({
-      reportType,
-      paperSize,
-      orientation,
-      schoolProfile,
-      rombels,
-      subjects,
-      students,
-      assessments,
-      itemAssessments,
-      gradeProcessings,
-      competencyMappings,
-      finalGradeOptions: {
-        formulaMode,
-        scoreSource,
-        roundToInteger,
-      },
-      curriculumOptions: {
-        targetBasis: 'tp',
-        dayaSerapBasis: 'nilai_rata',
-        semesterFilter: schoolProfile?.semester || 'Gasal',
+    if (currentOpt.needsRombel && !selectedRombelObj) {
+      pushToast('error', 'Data rombel belum tersedia untuk dicetak.');
+      return;
+    }
+    if (currentOpt.needsSubject && !selectedSubjectObj) {
+      pushToast('error', 'Data mata pelajaran belum tersedia untuk dicetak.');
+      return;
+    }
+
+    try {
+      generatePdfReport({
+        reportType,
+        paperSize,
+        orientation,
+        schoolProfile,
+        rombels,
+        subjects,
+        students,
+        assessments,
+        itemAssessments,
+        gradeProcessings,
+        competencyMappings,
         finalGradeOptions: {
           formulaMode,
           scoreSource,
           roundToInteger,
         },
-      },
-      curriculumScope: 'rombel',
-      selectedRombelId: selectedRombelId || undefined,
-      selectedSubjectId: selectedSubjectId || undefined,
-      guruMapel:
-        reportType === 'leger_analisis' || reportType === 'nilai_akhir_mapel'
-          ? { nama: guruMapelNama.trim(), nbm: guruMapelNbm.trim() }
-          : undefined,
-    });
+        curriculumOptions: {
+          targetBasis: 'tp',
+          dayaSerapBasis: 'nilai_rata',
+          semesterFilter: schoolProfile?.semester || 'Gasal',
+          finalGradeOptions: {
+            formulaMode,
+            scoreSource,
+            roundToInteger,
+          },
+        },
+        curriculumScope: 'rombel',
+        selectedRombelId: selectedRombelObj?.id,
+        selectedSubjectId: selectedSubjectObj?.id,
+        guruMapel:
+          reportType === 'leger_analisis' ||
+          reportType === 'nilai_akhir_mapel' ||
+          reportType === 'capaian_tp_siswa'
+            ? { nama: guruMapelNama.trim(), nbm: guruMapelNbm.trim() }
+            : undefined,
+      });
+      pushToast(
+        'success',
+        `Dokumen PDF "${currentOpt.title}" (${paperSize} ${orientation === 'landscape' ? 'Landscape' : 'Portrait'}) berhasil dibuat.`
+      );
+    } catch (error) {
+      console.error('Gagal mencetak PDF:', error);
+      pushToast(
+        'error',
+        `Gagal membuat file PDF: ${error instanceof Error ? error.message : 'Terjadi kesalahan saat merender dokumen.'}`
+      );
+    }
   };
 
   const finalSubjectPreview = useMemo(
@@ -301,6 +336,76 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
           .sort((a, b) => a.namaLengkap.localeCompare(b.namaLengkap))
       : [];
 
+    const subjectKktp =
+      selectedRombelObj && selectedSubjectObj
+        ? Number(selectedSubjectObj.kktpPerJenjang?.[getKktpKey(selectedRombelObj.tingkat)]) ||
+          finalSubjectPreview.kktp ||
+          75
+        : finalSubjectPreview.kktp || 75;
+
+    const legacyGraded = rombelStudents
+      .map((st) =>
+        assessments.find((x) => x.studentId === st.id && x.subjectId === selectedSubjectObj?.id)
+      )
+      .filter((x): x is Assessment => Boolean(x));
+
+    const useLiveSlmAsas = finalSubjectPreview.hasAnyData || legacyGraded.length === 0;
+
+    if (useLiveSlmAsas) {
+      const slmNums = finalSubjectPreview.slmNumbers;
+      const maxDetailedSlm = orientation === 'landscape' ? 10 : 5;
+      const showDetailedSlm = slmNums.length > 0 && slmNums.length <= maxDetailedSlm;
+
+      const scoreHeaders = [
+        ...(showDetailedSlm ? slmNums.map((n) => `LM ${n}`) : []),
+        'Rata SLM',
+        'ASAS',
+        'NA',
+        'KKTP',
+      ];
+
+      const rows = finalSubjectPreview.rows.map((r, idx) => ({
+        no: idx + 1,
+        nis: r.nis || '-',
+        nama: r.namaLengkap,
+        scoreCols: [
+          ...(showDetailedSlm
+            ? slmNums.map((n) => {
+                const sc = r.slmScores[n]?.score;
+                return sc !== null && sc !== undefined ? sc : '-';
+              })
+            : []),
+          r.rataSlm !== null ? r.rataSlm : '-',
+          r.asas.score !== null ? r.asas.score : '-',
+          r.nilaiAkhir !== null ? r.nilaiAkhir : '-',
+          r.kktp || subjectKktp,
+        ] as (string | number)[],
+        status: r.status,
+      }));
+
+      const gradedCount = finalSubjectPreview.summary.siswaDinilai;
+
+      return {
+        useLiveSlmAsas: true,
+        kktp: subjectKktp,
+        scoreHeaders,
+        totalSiswa: finalSubjectPreview.summary.totalSiswa || rombelStudents.length,
+        gradedCount,
+        rows: rows.slice(0, 8),
+        extraCount: Math.max(0, rows.length - 8),
+        avg: gradedCount > 0 ? finalSubjectPreview.summary.rataRataKelas.toFixed(1) : '0.0',
+        maxVal: gradedCount > 0 ? finalSubjectPreview.summary.nilaiTertinggi : 0,
+        minVal: gradedCount > 0 ? finalSubjectPreview.summary.nilaiTerendah : 0,
+        tercapai: finalSubjectPreview.summary.tercapai,
+        bimbingan: finalSubjectPreview.summary.perluBimbingan,
+        belum: finalSubjectPreview.summary.belumTercapai,
+        pctTercapai:
+          gradedCount > 0 ? finalSubjectPreview.summary.persenKetuntasan.toFixed(1) : '0.0',
+        footNote: `Keterangan: KKTP = ${subjectKktp} (Tercapai >= ${subjectKktp}, Perlu Bimbingan ${Math.max(0, subjectKktp - 10)}-${subjectKktp - 1}, Belum Tercapai < ${Math.max(0, subjectKktp - 10)}). Formula: ${finalSubjectPreview.formulaLabel} | Sumber: ${finalSubjectPreview.sourceModeLabel}.`,
+      };
+    }
+
+    const scoreHeaders = ['TP1', 'TP2', 'TP3', 'TP4', 'STS', 'SAS', 'NA', 'KKTP'];
     const rows = rombelStudents.map((st, idx) => {
       const a = assessments.find(
         (x) => x.studentId === st.id && x.subjectId === selectedSubjectObj?.id
@@ -309,38 +414,38 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
         no: idx + 1,
         nis: st.nis || '-',
         nama: st.namaLengkap,
-        tp1: a ? a.tp1 : '-',
-        tp2: a ? a.tp2 : '-',
-        tp3: a ? a.tp3 : '-',
-        tp4: a ? a.tp4 : '-',
-        sts: a ? a.sts : '-',
-        sas: a ? a.sas : '-',
-        na: a ? a.nilaiAkhir : '-',
-        kktp: a ? a.kktpAcuan : '-',
+        scoreCols: [
+          a ? a.tp1 : '-',
+          a ? a.tp2 : '-',
+          a ? a.tp3 : '-',
+          a ? a.tp4 : '-',
+          a ? a.sts : '-',
+          a ? a.sas : '-',
+          a ? a.nilaiAkhir : '-',
+          a ? a.kktpAcuan : subjectKktp,
+        ] as (string | number)[],
         status: a ? a.statusKetercapaian : 'Belum Dinilai',
       };
     });
 
-    const graded = rombelStudents
-      .map((st) =>
-        assessments.find((x) => x.studentId === st.id && x.subjectId === selectedSubjectObj?.id)
-      )
-      .filter((x): x is Assessment => Boolean(x));
-
     const avg =
-      graded.length > 0
-        ? (graded.reduce((acc, g) => acc + g.nilaiAkhir, 0) / graded.length).toFixed(1)
+      legacyGraded.length > 0
+        ? (legacyGraded.reduce((acc, g) => acc + g.nilaiAkhir, 0) / legacyGraded.length).toFixed(1)
         : '0.0';
-    const maxVal = graded.length > 0 ? Math.max(...graded.map((g) => g.nilaiAkhir)) : 0;
-    const minVal = graded.length > 0 ? Math.min(...graded.map((g) => g.nilaiAkhir)) : 0;
-    const tercapai = graded.filter((g) => g.statusKetercapaian === 'Tercapai').length;
-    const bimbingan = graded.filter((g) => g.statusKetercapaian === 'Perlu Bimbingan').length;
-    const belum = graded.filter((g) => g.statusKetercapaian === 'Belum Tercapai').length;
-    const pctTercapai = graded.length > 0 ? ((tercapai / graded.length) * 100).toFixed(1) : '0.0';
+    const maxVal = legacyGraded.length > 0 ? Math.max(...legacyGraded.map((g) => g.nilaiAkhir)) : 0;
+    const minVal = legacyGraded.length > 0 ? Math.min(...legacyGraded.map((g) => g.nilaiAkhir)) : 0;
+    const tercapai = legacyGraded.filter((g) => g.statusKetercapaian === 'Tercapai').length;
+    const bimbingan = legacyGraded.filter((g) => g.statusKetercapaian === 'Perlu Bimbingan').length;
+    const belum = legacyGraded.filter((g) => g.statusKetercapaian === 'Belum Tercapai').length;
+    const pctTercapai =
+      legacyGraded.length > 0 ? ((tercapai / legacyGraded.length) * 100).toFixed(1) : '0.0';
 
     return {
+      useLiveSlmAsas: false,
+      kktp: subjectKktp,
+      scoreHeaders,
       totalSiswa: rombelStudents.length,
-      gradedCount: graded.length,
+      gradedCount: legacyGraded.length,
       rows: rows.slice(0, 8),
       extraCount: Math.max(0, rows.length - 8),
       avg,
@@ -350,11 +455,21 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
       bimbingan,
       belum,
       pctTercapai,
+      footNote: `Keterangan: KKTP = ${subjectKktp} (Tercapai >= ${subjectKktp}, Perlu Bimbingan ${Math.max(0, subjectKktp - 10)}-${subjectKktp - 1}, Belum Tercapai < ${Math.max(0, subjectKktp - 10)}).`,
     };
-  }, [selectedRombelObj, selectedSubjectObj, students, assessments]);
+  }, [
+    selectedRombelObj,
+    selectedSubjectObj,
+    students,
+    assessments,
+    finalSubjectPreview,
+    orientation,
+  ]);
 
   const isGuruMapelSigned =
-    reportType === 'leger_analisis' || reportType === 'nilai_akhir_mapel';
+    reportType === 'leger_analisis' ||
+    reportType === 'nilai_akhir_mapel' ||
+    reportType === 'capaian_tp_siswa';
   const isWaliSigned =
     (reportType === 'biodata_siswa' && Boolean(selectedRombelId) && Boolean(selectedRombelObj)) ||
     ((reportType === 'leger_akhir_kelas' || reportType === 'tp_tertinggi_terendah') &&
@@ -676,12 +791,14 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                 <p className="text-[11.5px] sm:text-[12.5px] text-[#334153] mt-1">
                   {reportType === 'profil_sekolah'
                     ? 'Data Induk Satuan Pendidikan Kurikulum Merdeka'
-                    : (reportType === 'leger_analisis' || reportType === 'nilai_akhir_mapel') &&
+                    : (reportType === 'leger_analisis' ||
+                        reportType === 'nilai_akhir_mapel' ||
+                        reportType === 'capaian_tp_siswa') &&
                       selectedRombelObj &&
                       selectedSubjectObj
                     ? `Rombel: ${selectedRombelObj.namaRombel} (Kelas ${selectedRombelObj.tingkat} / Fase ${selectedRombelObj.fase})  •  Mapel: ${selectedSubjectObj.namaMapel}${
                         guruMapelNama.trim() ? `  •  Guru Mapel: ${guruMapelNama.trim()}` : ''
-                      }${reportType === 'nilai_akhir_mapel' ? `  •  KKTP ${finalSubjectPreview.kktp}` : ''}`
+                      }  •  KKTP ${reportType === 'leger_analisis' ? legerPreviewData.kktp : finalSubjectPreview.kktp}`
                     : (reportType === 'biodata_siswa' ||
                         reportType === 'leger_akhir_kelas' ||
                         reportType === 'tp_tertinggi_terendah' ||
@@ -880,6 +997,224 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                     Rumus: {finalSubjectPreview.formulaLabel} • Sumber: {finalSubjectPreview.sourceModeLabel}
                   </p>
                 </>
+              ) : reportType === 'capaian_tp_siswa' ? (
+                (() => {
+                  const tpCols = finalSubjectPreview.summary.classTpList;
+                  const maxPreviewTp = orientation === 'landscape' ? 8 : 5;
+                  const visibleTps = tpCols.slice(0, maxPreviewTp);
+                  const hiddenTpCount = Math.max(0, tpCols.length - visibleTps.length);
+                  const kktpVal = finalSubjectPreview.kktp || 75;
+                  const tpBelowKktp = tpCols.filter((t) => t.rataNilai < kktpVal).length;
+                  const avgPersenTuntas =
+                    tpCols.length > 0
+                      ? (
+                          tpCols.reduce((acc, t) => acc + t.persenTuntas, 0) / tpCols.length
+                        ).toFixed(1)
+                      : '0.0';
+                  const studentsWithTp = finalSubjectPreview.rows.filter(
+                    (r) => r.tpScores.length > 0
+                  ).length;
+
+                  return (
+                    <>
+                      <table className="w-full border-collapse text-[9.5px]">
+                        <thead>
+                          <tr className="bg-[#4f81bd] text-white">
+                            {[
+                              'No',
+                              'NIS',
+                              'Nama Peserta Didik',
+                              ...(visibleTps.length > 0
+                                ? visibleTps.map((t) => t.kodeTp)
+                                : ['Nilai TP']),
+                              'Rata TP',
+                              'Tuntas TP',
+                              'NA',
+                              'Status',
+                            ].map((h) => (
+                              <th
+                                key={h}
+                                className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
+                              >
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {finalSubjectPreview.rows.slice(0, 7).length > 0 ? (
+                            <>
+                              {finalSubjectPreview.rows.slice(0, 7).map((r, i) => {
+                                const byCode = new Map(r.tpScores.map((t) => [t.kodeTp, t]));
+                                const tpCount = r.tpScores.length;
+                                const rataTp =
+                                  tpCount > 0
+                                    ? Math.round(
+                                        (r.tpScores.reduce((acc, t) => acc + t.nilai, 0) / tpCount) *
+                                          10
+                                      ) / 10
+                                    : null;
+                                const tuntasTp = r.tpScores.filter((t) => t.nilai >= kktpVal).length;
+                                return (
+                                  <tr
+                                    key={r.studentId}
+                                    className={i % 2 === 1 ? 'bg-[#dbe5f2]' : 'bg-white'}
+                                  >
+                                    <td className="border border-[#95b3d7] px-1 py-1.5 text-center font-bold">
+                                      {i + 1}
+                                    </td>
+                                    <td className="border border-[#95b3d7] px-1 py-1.5 text-center">
+                                      {r.nis || '-'}
+                                    </td>
+                                    <td className="border border-[#95b3d7] px-1.5 py-1.5 text-left">
+                                      {r.namaLengkap}
+                                    </td>
+                                    {visibleTps.length > 0 ? (
+                                      visibleTps.map((tp) => {
+                                        const val = byCode.get(tp.kodeTp)?.nilai;
+                                        return (
+                                          <td
+                                            key={tp.kodeTp}
+                                            className={`border border-[#95b3d7] px-1 py-1.5 text-center ${
+                                              val === undefined
+                                                ? ''
+                                                : val < kktpVal
+                                                  ? 'text-red-700 font-bold'
+                                                  : 'text-emerald-800'
+                                            }`}
+                                          >
+                                            {val !== undefined ? val : '-'}
+                                          </td>
+                                        );
+                                      })
+                                    ) : (
+                                      <td className="border border-[#95b3d7] px-1 py-1.5 text-center">
+                                        -
+                                      </td>
+                                    )}
+                                    <td className="border border-[#95b3d7] px-1 py-1.5 text-center font-bold">
+                                      {rataTp !== null ? rataTp : '-'}
+                                    </td>
+                                    <td className="border border-[#95b3d7] px-1 py-1.5 text-center">
+                                      {tpCount > 0 ? `${tuntasTp}/${tpCount}` : '-'}
+                                    </td>
+                                    <td className="border border-[#95b3d7] px-1 py-1.5 text-center font-bold">
+                                      {r.nilaiAkhir ?? '-'}
+                                    </td>
+                                    <td className="border border-[#95b3d7] px-1.5 py-1.5 text-left font-bold leading-snug">
+                                      {r.status}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              {visibleTps.length > 0 && (
+                                <tr className="bg-[#f2dbdb] font-bold text-[#0f162a]">
+                                  <td
+                                    colSpan={3}
+                                    className="border border-[#d99594] px-2 py-1.5 text-left"
+                                  >
+                                    Rata-Rata Kelas per TP
+                                  </td>
+                                  {visibleTps.map((tp) => (
+                                    <td
+                                      key={`avg-${tp.kodeTp}`}
+                                      className="border border-[#d99594] px-1 py-1.5 text-center"
+                                    >
+                                      {tp.rataNilai}
+                                    </td>
+                                  ))}
+                                  <td className="border border-[#d99594] px-1 py-1.5 text-center">
+                                    -
+                                  </td>
+                                  <td className="border border-[#d99594] px-1 py-1.5 text-center">
+                                    -
+                                  </td>
+                                  <td className="border border-[#d99594] px-1 py-1.5 text-center">
+                                    {finalSubjectPreview.summary.siswaDinilai > 0
+                                      ? finalSubjectPreview.summary.rataRataKelas
+                                      : '-'}
+                                  </td>
+                                  <td className="border border-[#d99594] px-1.5 py-1.5 text-left">
+                                    {finalSubjectPreview.summary.persenKetuntasan}% Tuntas
+                                  </td>
+                                </tr>
+                              )}
+                            </>
+                          ) : (
+                            <tr className="bg-[#dbe5f1]">
+                              <td
+                                colSpan={Math.max(8, visibleTps.length + 7)}
+                                className="border border-[#95b3d7] py-4 text-center text-slate-600"
+                              >
+                                Belum ada data peserta didik atau skor butir soal per TP pada mapel ini.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                      {(finalSubjectPreview.rows.length > 7 || hiddenTpCount > 0) && (
+                        <p className="text-[9.5px] text-slate-500 mt-1 text-right italic">
+                          {finalSubjectPreview.rows.length > 7
+                            ? `+ ${finalSubjectPreview.rows.length - 7} siswa lainnya`
+                            : ''}
+                          {finalSubjectPreview.rows.length > 7 && hiddenTpCount > 0 ? ' & ' : ''}
+                          {hiddenTpCount > 0 ? `+ ${hiddenTpCount} TP lainnya` : ''} serta tabel lengkap deskripsi tiap TP akan tercetak otomatis pada file PDF
+                        </p>
+                      )}
+
+                      <table className="w-full border-collapse text-[10px] mt-4">
+                        <thead>
+                          <tr className="bg-[#c0504d] text-white">
+                            {[
+                              'Ringkasan Capaian Nilai TP',
+                              'Jml TP',
+                              'TP Tertinggi',
+                              'TP Terendah',
+                              'TP < KKTP',
+                              'Rata % Tuntas TP',
+                            ].map((h) => (
+                              <th
+                                key={h}
+                                className="border border-[#c0504d] px-1.5 py-1.5 font-bold text-center leading-tight"
+                              >
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="font-bold text-[#0f162a]">
+                            <td className="border border-[#d99594] bg-white px-2 py-1.5 text-left">
+                              {studentsWithTp} dari {finalSubjectPreview.summary.totalSiswa} siswa terdata TP
+                            </td>
+                            <td className="border border-[#d99594] bg-[#f2dbdb] px-1.5 py-1.5 text-center">
+                              {tpCols.length} TP
+                            </td>
+                            <td className="border border-[#d99594] bg-white px-1.5 py-1.5 text-center">
+                              {finalSubjectPreview.summary.classTpTertinggi
+                                ? `${finalSubjectPreview.summary.classTpTertinggi.kodeTp} (${finalSubjectPreview.summary.classTpTertinggi.rataNilai})`
+                                : '-'}
+                            </td>
+                            <td className="border border-[#d99594] bg-[#f2dbdb] px-1.5 py-1.5 text-center">
+                              {finalSubjectPreview.summary.classTpTerendah
+                                ? `${finalSubjectPreview.summary.classTpTerendah.kodeTp} (${finalSubjectPreview.summary.classTpTerendah.rataNilai})`
+                                : '-'}
+                            </td>
+                            <td className="border border-[#d99594] bg-white px-1.5 py-1.5 text-center">
+                              {tpBelowKktp} TP
+                            </td>
+                            <td className="border border-[#d99594] bg-[#f2dbdb] px-1.5 py-1.5 text-center">
+                              {avgPersenTuntas}%
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <p className="text-[8.8px] text-[#334154] italic mt-2">
+                        Keterangan: Nilai tiap TP dihitung dari persentase skor perolehan seluruh butir soal SLM &amp; ASAS berlabel kode TP. Acuan KKTP = {kktpVal} (hijau &ge; {kktpVal}, merah &lt; {kktpVal}).
+                      </p>
+                    </>
+                  );
+                })()
               ) : reportType === 'leger_akhir_kelas' ? (
                 <>
                   <table className="w-full border-collapse text-[9.5px]">
@@ -1143,16 +1478,20 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                   <table className="w-full border-collapse text-[10px]">
                     <thead>
                       <tr className="bg-[#4f81bd] text-white">
-                        {['No', 'NIS', 'Nama Peserta Didik', 'TP1', 'TP2', 'TP3', 'TP4', 'STS', 'SAS', 'NA', 'KKTP', 'Status Ketercapaian'].map(
-                          (h) => (
-                            <th
-                              key={h}
-                              className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
-                            >
-                              {h}
-                            </th>
-                          )
-                        )}
+                        {[
+                          'No',
+                          'NIS',
+                          'Nama Peserta Didik',
+                          ...legerPreviewData.scoreHeaders,
+                          'Status Ketercapaian',
+                        ].map((h) => (
+                          <th
+                            key={h}
+                            className="border border-[#4f81bd] px-1.5 py-1.5 font-bold text-center leading-tight"
+                          >
+                            {h}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
@@ -1165,20 +1504,28 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                             <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center font-bold">{r.no}</td>
                             <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.nis}</td>
                             <td className="border border-[#95b3d7] px-2.5 py-1.5 text-left">{r.nama}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.tp1}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.tp2}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.tp3}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.tp4}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.sts}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.sas}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.na}</td>
-                            <td className="border border-[#95b3d7] px-1.5 py-1.5 text-center">{r.kktp}</td>
+                            {r.scoreCols.map((val, colIdx) => {
+                              const isNaCol = legerPreviewData.scoreHeaders[colIdx] === 'NA';
+                              return (
+                                <td
+                                  key={`${r.no}-col-${colIdx}`}
+                                  className={`border border-[#95b3d7] px-1.5 py-1.5 text-center ${
+                                    isNaCol ? 'font-bold' : ''
+                                  }`}
+                                >
+                                  {val}
+                                </td>
+                              );
+                            })}
                             <td className="border border-[#95b3d7] px-2.5 py-1.5 text-left font-bold">{r.status}</td>
                           </tr>
                         ))
                       ) : (
                         <tr className="bg-[#dbe5f1]">
-                          <td colSpan={12} className="border border-[#95b3d7] py-4 text-center text-slate-600">
+                          <td
+                            colSpan={4 + legerPreviewData.scoreHeaders.length}
+                            className="border border-[#95b3d7] py-4 text-center text-slate-600"
+                          >
                             Belum ada data peserta didik pada rombel ini.
                           </td>
                         </tr>
@@ -1243,6 +1590,9 @@ export const LaporanPdfModule: React.FC<LaporanPdfModuleProps> = ({ onNavigate }
                       </tr>
                     </tbody>
                   </table>
+                  <p className="text-[8.8px] text-[#334154] italic mt-2">
+                    {legerPreviewData.footNote}
+                  </p>
                 </>
               ) : reportType === 'profil_sekolah' ? (
                 <table className="w-full border-collapse text-[11.5px]">

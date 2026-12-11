@@ -383,3 +383,290 @@ export function computeItemAnalytics(params: {
     studentErrors,
   };
 }
+
+export interface TpDifficultyAnalysisRow {
+  kodeTp: string;
+  deskripsi: string;
+  lmNumber: number;
+  tpNumber: number;
+  sumberEvaluasi: string;
+  jumlahSoal: number;
+  soalSukarCount: number; // P < 0.30 (Terlalu Sukar + Sukar)
+  soalSedangCount: number; // 0.30 <= P <= 0.70 (Sedang Ideal)
+  soalMudahCount: number; // P > 0.70 (Mudah + Terlalu Mudah)
+  indeksKesukaranRata: number; // 0.00 .. 1.00
+  dayaSerapPersen: number; // 0 .. 100
+  tingkatKesukaran: DifficultyCategory;
+  kriteriaInstrumen: InstrumentCriteria;
+  statusKktp: 'Tuntas' | 'Belum Tuntas';
+  rekomendasi: string;
+}
+
+export interface TpDifficultyAnalysisSummary {
+  rows: TpDifficultyAnalysisRow[];
+  totalTp: number;
+  totalSoalTeranalisis: number;
+  rataIndeksP: number;
+  rataDayaSerap: number;
+  tpTuntasCount: number;
+  distribusiTp: {
+    terlaluSukar: number;
+    sukar: number;
+    sedang: number;
+    mudah: number;
+    terlaluMudah: number;
+  };
+}
+
+function parseTpSortOrder(
+  kodeTp: string,
+  fallbackLm: number,
+  fallbackTp: number
+): { lm: number; tp: number } {
+  const m = kodeTp.match(/LM\s*(\d+)\s*\.?\s*TP\s*(\d+)/i);
+  if (m) {
+    return { lm: Number(m[1]) || fallbackLm || 99, tp: Number(m[2]) || fallbackTp || 99 };
+  }
+  const mTp = kodeTp.match(/TP\s*(\d+)/i);
+  return {
+    lm: fallbackLm || 99,
+    tp: mTp ? Number(mTp[1]) || fallbackTp || 99 : fallbackTp || 99,
+  };
+}
+
+/**
+ * Aggregates question-level difficulty index (Indeks Kesukaran P) per Tujuan Pembelajaran (TP)
+ * across all SLM & ASAS ItemAssessments for a given rombel + subject.
+ */
+export function computeTpDifficultyAnalysisForSubject(params: {
+  rombelId: string;
+  tingkat?: number;
+  subjectId: string;
+  students: Student[];
+  itemAssessments: ItemAssessment[];
+  competencyMappings?: CompetencyMapping[];
+  kktp: number;
+}): TpDifficultyAnalysisSummary {
+  const {
+    rombelId,
+    tingkat,
+    subjectId,
+    students,
+    itemAssessments,
+    competencyMappings = [],
+    kktp,
+  } = params;
+
+  const empty: TpDifficultyAnalysisSummary = {
+    rows: [],
+    totalTp: 0,
+    totalSoalTeranalisis: 0,
+    rataIndeksP: 0,
+    rataDayaSerap: 0,
+    tpTuntasCount: 0,
+    distribusiTp: {
+      terlaluSukar: 0,
+      sukar: 0,
+      sedang: 0,
+      mudah: 0,
+      terlaluMudah: 0,
+    },
+  };
+
+  if (!rombelId || !subjectId) return empty;
+
+  const rombelStudents = students.filter(
+    (s) => s.rombelId === rombelId && s.statusSiswa === 'Aktif'
+  );
+  if (rombelStudents.length === 0) return empty;
+
+  // Resolve TP descriptions from matching CompetencyMappings (exact rombel -> grade-wide -> parallel class)
+  const tpMetaMap = new Map<string, { deskripsi: string; lmNumber: number; tpNumber: number }>();
+  const relevantMappings = competencyMappings.filter(
+    (m) =>
+      m.subjectId === subjectId &&
+      (m.rombelId === rombelId ||
+        (tingkat !== undefined && m.rombelId === '' && m.tingkat === tingkat) ||
+        (tingkat !== undefined && m.tingkat === tingkat))
+  );
+  // Process lower-priority mappings first so exact rombel mapping overrides
+  const sortedMappings = [...relevantMappings].sort((a, b) => {
+    const score = (m: CompetencyMapping) =>
+      m.rombelId === rombelId ? 3 : m.rombelId === '' ? 2 : 1;
+    return score(a) - score(b);
+  });
+  sortedMappings.forEach((m) => {
+    (m.lingkupMateriList || []).forEach((lm) => {
+      (lm.tujuanPembelajaran || []).forEach((tp) => {
+        const code = (tp.kodeTp || `LM${lm.lmNumber}.TP${tp.tpNumber}`).trim();
+        if (!code) return;
+        tpMetaMap.set(code, {
+          deskripsi: tp.deskripsi?.trim() || `Tujuan Pembelajaran ${code}`,
+          lmNumber: lm.lmNumber,
+          tpNumber: tp.tpNumber,
+        });
+      });
+    });
+  });
+
+  // Match all SLM & ASAS instruments with actual student scores
+  const matchingItems = itemAssessments.filter((ia) => {
+    if (ia.rombelId !== rombelId || ia.subjectId !== subjectId) return false;
+    if (!ia.questions || ia.questions.length === 0) return false;
+    const scoreEntries = Object.values(ia.studentScores || {});
+    return scoreEntries.some((row) => row && Object.keys(row).length > 0);
+  });
+
+  if (matchingItems.length === 0) return empty;
+
+  interface TpAcc {
+    kodeTp: string;
+    lmNumber: number;
+    tpNumber: number;
+    sources: Set<string>;
+    jumlahSoal: number;
+    soalSukarCount: number;
+    soalSedangCount: number;
+    soalMudahCount: number;
+    sumObtained: number;
+    sumPossible: number;
+  }
+
+  const tpMap = new Map<string, TpAcc>();
+
+  matchingItems.forEach((ia) => {
+    const scoresMap = ia.studentScores || {};
+    const gradedStudents = rombelStudents.filter((st) => {
+      const row = scoresMap[st.id];
+      return row && Object.keys(row).length > 0;
+    });
+    if (gradedStudents.length === 0) return;
+
+    const sourceLabel = ia.mode === 'ASAS' ? 'ASAS' : `SLM LM ${ia.lmNumber}`;
+
+    (ia.questions || []).forEach((q) => {
+      const rawCode = (q.kodeTp || '').trim();
+      const code =
+        rawCode ||
+        (q.lmNumber > 0 && q.tpNumber > 0 ? `LM${q.lmNumber}.TP${q.tpNumber}` : '');
+      if (!code || code === '-') return;
+
+      const qMax = Math.max(1, Number(q.skorMax) || 1);
+      let qObtained = 0;
+      const qPossible = gradedStudents.length * qMax;
+
+      gradedStudents.forEach((st) => {
+        const raw = scoresMap[st.id]?.[String(q.no)];
+        const val = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+        qObtained += Math.max(0, Math.min(qMax, val));
+      });
+
+      const pItem = qPossible > 0 ? Math.min(1, Math.max(0, qObtained / qPossible)) : 0;
+      const ord = parseTpSortOrder(code, q.lmNumber, q.tpNumber);
+
+      const acc = tpMap.get(code) || {
+        kodeTp: code,
+        lmNumber: ord.lm,
+        tpNumber: ord.tp,
+        sources: new Set<string>(),
+        jumlahSoal: 0,
+        soalSukarCount: 0,
+        soalSedangCount: 0,
+        soalMudahCount: 0,
+        sumObtained: 0,
+        sumPossible: 0,
+      };
+
+      acc.sources.add(sourceLabel);
+      acc.jumlahSoal += 1;
+      if (pItem < 0.3) {
+        acc.soalSukarCount += 1;
+      } else if (pItem <= 0.7) {
+        acc.soalSedangCount += 1;
+      } else {
+        acc.soalMudahCount += 1;
+      }
+      acc.sumObtained += qObtained;
+      acc.sumPossible += qPossible;
+      tpMap.set(code, acc);
+    });
+  });
+
+  const rows: TpDifficultyAnalysisRow[] = Array.from(tpMap.values())
+    .sort((a, b) => a.lmNumber - b.lmNumber || a.tpNumber - b.tpNumber || a.kodeTp.localeCompare(b.kodeTp))
+    .map((acc) => {
+      const meta = tpMetaMap.get(acc.kodeTp);
+      const pMean =
+        acc.sumPossible > 0
+          ? round2(Math.min(1, Math.max(0, acc.sumObtained / acc.sumPossible)))
+          : 0;
+      const dayaSerap = round1(pMean * 100);
+      const diff = classifyDifficulty(pMean);
+      const statusKktp: 'Tuntas' | 'Belum Tuntas' = dayaSerap >= kktp ? 'Tuntas' : 'Belum Tuntas';
+
+      let rekomendasi = diff.rekomendasi;
+      if (diff.tingkat === 'Terlalu Sukar') {
+        rekomendasi = 'Pengulangan materi & revisi tingkat kesukaran soal';
+      } else if (diff.tingkat === 'Sukar') {
+        rekomendasi = 'Penguatan latihan terbimbing & tinjau redaksi soal';
+      } else if (diff.tingkat === 'Sedang (Ideal)') {
+        rekomendasi =
+          statusKktp === 'Tuntas'
+            ? 'Proporsi ideal; pertahankan kualitas soal'
+            : 'Kesulitan ideal; pendampingan menuju KKTP';
+      } else if (diff.tingkat === 'Mudah') {
+        rekomendasi = 'Capaian baik; tambah variasi soal penalaran';
+      } else {
+        rekomendasi = 'Tingkatkan level kognitif (HOTS)';
+      }
+
+      const sortedSources = Array.from(acc.sources).sort((a, b) => {
+        if (a === 'ASAS') return 1;
+        if (b === 'ASAS') return -1;
+        return a.localeCompare(b, undefined, { numeric: true });
+      });
+
+      return {
+        kodeTp: acc.kodeTp,
+        deskripsi: meta?.deskripsi || `Tujuan Pembelajaran ${acc.kodeTp}`,
+        lmNumber: meta?.lmNumber || acc.lmNumber,
+        tpNumber: meta?.tpNumber || acc.tpNumber,
+        sumberEvaluasi: sortedSources.join(', '),
+        jumlahSoal: acc.jumlahSoal,
+        soalSukarCount: acc.soalSukarCount,
+        soalSedangCount: acc.soalSedangCount,
+        soalMudahCount: acc.soalMudahCount,
+        indeksKesukaranRata: pMean,
+        dayaSerapPersen: dayaSerap,
+        tingkatKesukaran: diff.tingkat,
+        kriteriaInstrumen: diff.kriteria,
+        statusKktp,
+        rekomendasi,
+      };
+    });
+
+  const totalTp = rows.length;
+  const totalSoalTeranalisis = rows.reduce((acc, r) => acc + r.jumlahSoal, 0);
+  const rataIndeksP =
+    totalTp > 0 ? round2(rows.reduce((acc, r) => acc + r.indeksKesukaranRata, 0) / totalTp) : 0;
+  const rataDayaSerap =
+    totalTp > 0 ? round1(rows.reduce((acc, r) => acc + r.dayaSerapPersen, 0) / totalTp) : 0;
+  const tpTuntasCount = rows.filter((r) => r.statusKktp === 'Tuntas').length;
+
+  return {
+    rows,
+    totalTp,
+    totalSoalTeranalisis,
+    rataIndeksP,
+    rataDayaSerap,
+    tpTuntasCount,
+    distribusiTp: {
+      terlaluSukar: rows.filter((r) => r.tingkatKesukaran === 'Terlalu Sukar').length,
+      sukar: rows.filter((r) => r.tingkatKesukaran === 'Sukar').length,
+      sedang: rows.filter((r) => r.tingkatKesukaran === 'Sedang (Ideal)').length,
+      mudah: rows.filter((r) => r.tingkatKesukaran === 'Mudah').length,
+      terlaluMudah: rows.filter((r) => r.tingkatKesukaran === 'Terlalu Mudah').length,
+    },
+  };
+}
+
